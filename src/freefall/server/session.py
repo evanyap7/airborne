@@ -371,6 +371,7 @@ class Session:
         self.frame_guard = None  # optional per-frame privacy check (privacy.FrameGuard)
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
+        self.ax_blank = False  # the last ax_at's window has no password field and nothing half written
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
@@ -1598,12 +1599,14 @@ class Session:
         then out to the control that takes the click. [] when the client
         cannot say: no such query, nothing there, a password field, or an
         answer about somewhere else (an older client lists the front app)."""
+        self.ax_blank = False
         if "ax.query" not in self.capabilities:
             return []
         key = "ax_" + uuid.uuid4().hex
         reply = await self.request(key, "ax.query", 2.0, query_id=key, x=x, y=y)
         if not reply or reply.get("at") != [x, y]:
             return []
+        self.ax_blank = reply.get("blank") is True
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
 
     async def refresh_guard(self):

@@ -1578,6 +1578,37 @@ def plain_line(text: str) -> bool:
 
 
 UNKNOWN_FOCUS = "the focused element is unknown"
+# Buttons that open a reply box or a sign-in page, by their whole name. The
+# same names post a reply or send a password once something is filled in, so
+# they run only where the client says nothing is (`blank`).
+OPENS_A_FORM = re.compile(r"(?:\d+ repl(?:y|ies)\.? )?reply(?: all)?|log[ -]?in|sign[ -]?in", re.I)
+
+
+# A password asks even on its way into a document.
+SECRET = re.compile(
+    r"pass\s?(?:word|code|phrase)|credential|secret|(?:api|private) key|contraseña|mot de passe|passwort|kennwort|senha|"
+    r"парол|كلمة (?:المرور|السر)|पासवर्ड|密码|密碼|パスワード|비밀번호",
+    re.I,
+)
+
+
+def opens_a_form(el: dict) -> bool:
+    """Every risky name of `el` is one of OPENS_A_FORM, and no risky dialog is around it."""
+    dialog = element_dialog(el)
+    names = [n for n in element_names(el) if risky(n)]
+    return bool(names) and all(OPENS_A_FORM.fullmatch(n.strip()) for n in names) and not (dialog and risky(dialog))
+
+
+def makes_new(cmd: Command) -> bool:
+    """Cmd+N: a new note, window or message, whatever the request's words."""
+    return cmd.verb == "press" and set(cmd.args["keys"]) == {"cmd", "n"}
+
+
+def one_line_sent(text: str) -> bool:
+    """One line of plain text and the Return that ends it."""
+    return has_line_break(text[-1:]) and plain_line(text[:-1])
+
+
 # What a click or typed text can be trusted to land on by name. Anything else
 # (a group, an image, a row) does whatever the app made it do.
 FIELD_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
@@ -1607,6 +1638,7 @@ class Verdict:
     # Asks only because nobody could say what the line lands on: the request's
     # words made it risky, or a space may press a button. `landed` settles it.
     unseen: bool = False
+    settled: bool = False  # allowed by `landed`, which looked at where the line goes
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -1784,7 +1816,7 @@ class SafetyGate:
                 return v
             if has_line_break(text):
                 # Typing this presses Return mid-text in whatever app has focus.
-                return Verdict("confirm", "multiline text presses Return")
+                return Verdict("confirm", "multiline text presses Return", unseen=self.can_look(cmd, held))
             mods = self.held_keys(held) & CHORD_MODIFIERS
             if mods:
                 # Under a held Cmd, Control or Option each typed character is
@@ -1965,31 +1997,52 @@ class SafetyGate:
         return risk_level(text, self.levels) / max(1, self.levels - 1)
 
     def can_look(self, cmd: Command, held: Iterable[str] = ()) -> bool:
-        """`landed` can settle the line: a plain click, or one line of plain
-        text. Not with a key or button held, which changes what it does."""
+        """`landed` can settle the line: a plain click, plain text, or Return.
+        Not with a key or button held, which changes what it does."""
         if self.held_keys(held) or self.mouse_held(held):
             return False
         if cmd.verb in ("click", "double"):
             return "x" in cmd.args
-        return cmd.verb == "type" and plain_line(cmd.args["text"])
+        if cmd.verb == "press":
+            return list(cmd.args["keys"]) == ["return"] or makes_new(cmd)
+        return cmd.verb == "type" and all(plain_line(part) for part in re.split(f"[{_BREAKS}]", cmd.args["text"]))
 
-    def landed(self, cmd: Command, v: Verdict, els: Sequence[dict]) -> Verdict:
+    def landed(
+        self, cmd: Command, v: Verdict, els: Sequence[dict], *, app: str | None = None, blank: bool = False
+    ) -> Verdict:
         """An `unseen` verdict, now that the client said what the line lands
         on: `els`, from what is under the point out to the control that takes
         the click, or the focused field. Any risky name on the way asks and is
         named; a named control with no risky name runs. Nothing, no control
-        or no name of its own: `v`, which asks."""
+        or no name of its own: `v`, which asks. `app`: the bundle id of the
+        app the keys go to, when known. `blank`: the client found no password
+        field and nothing half written in the window."""
+        if makes_new(cmd):
+            return Verdict("allow", "opens something new", 0.0, v.decision_ms, v.backend, settled=True)
+        if cmd.verb in ("press", "type") and els and not self.floor(cmd, "", els) and not element_dialog(els[-1]):
+            secret = cmd.verb == "type" and SECRET.search(normalize(cmd.args["text"]))
+            if not secret and editor_text_area(els[-1], app if self.platform == "macos" else None):
+                # A document in an app that only keeps it: words and Return stay there.
+                return Verdict(
+                    "allow", f"writes in {element_describe(els[-1])}", 0.0, v.decision_ms, v.backend, settled=True
+                )
         names = [el for el in els if element_names(el)]
         for el in names:
+            if blank and cmd.verb == "click" and opens_a_form(el):
+                continue
             floor = self.floor(cmd, "", [el])
             if not floor and self.local_risk(f"{cmd.raw}\n{self._describe(cmd, '', [el])}") >= self.threshold:
                 floor = f"target is {element_describe(el)}"
             if floor:
                 return Verdict("confirm", floor, v.risk, v.decision_ms, v.backend)
-        roles = FIELD_ROLES if cmd.verb == "type" else CONTROL_ROLES
+        roles = FIELD_ROLES if cmd.verb in ("press", "type") else CONTROL_ROLES
         if not els or els[-1].get("role") not in roles or not element_name(els[-1]):
             return v
-        return Verdict("allow", f"lands on {element_describe(els[-1])}", 0.0, v.decision_ms, v.backend)
+        if cmd.verb == "press" or (cmd.verb == "type" and has_line_break(cmd.args["text"])):
+            # Return: only where it searches or opens an address.
+            if not search_or_address_field(els[-1]) or (cmd.verb == "type" and not one_line_sent(cmd.args["text"])):
+                return v
+        return Verdict("allow", f"lands on {element_describe(els[-1])}", 0.0, v.decision_ms, v.backend, settled=True)
 
     async def assess(
         self,
@@ -2059,7 +2112,12 @@ class SafetyGate:
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
-            if v.action == "confirm" and score is not None and (by_request or score < self.threshold):
+            # Typed text that reads as risky may still be a line in a document.
+            if (
+                v.action == "confirm"
+                and score is not None
+                and (by_request or score < self.threshold or cmd.verb == "type")
+            ):
                 v.unseen = floor in ("", UNKNOWN_FOCUS) and self.can_look(cmd, held)
         return v or Verdict("allow")
 
@@ -2075,7 +2133,9 @@ class SafetyGate:
         # only quit and close shortcuts ask; deny rules still hold.
         if v.action == "allow":
             again = self.rule_check(cmd)
-            if again is not None and again.action != "allow":
+            # Text with a Return in it was settled by where it lands, unless a key is down now.
+            settled = v.settled and again is not None and again.unseen
+            if again is not None and again.action != "allow" and not settled:
                 v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
         line = self.line_check(cmd)
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):

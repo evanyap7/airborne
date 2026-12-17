@@ -22,7 +22,7 @@ from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..providers.base import Message
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside, makes_new
 from ..tasks.routines import Recording
 
 
@@ -207,10 +207,19 @@ class WireGate(SafetyGate):
         before this one have run and the answer is about the screen as it is."""
         if not self.can_look(cmd):
             return v
-        if cmd.verb == "type":
-            field = await self.focus_soon()
-            return self.landed(cmd, v, [field] if field else [])
-        return self.landed(cmd, v, await self.s.ax_at(cmd.args["x"], cmd.args["y"]))
+        if cmd.verb in ("press", "type"):
+            field = None if makes_new(cmd) else await self.focus_soon()
+            return self.landed(cmd, v, [field] if field else [], app=self.keys_app())
+        els = await self.s.ax_at(cmd.args["x"], cmd.args["y"])
+        return self.landed(cmd, v, els, blank=self.s.ax_blank)
+
+    def keys_app(self):
+        """The bundle id of the app the next key goes to, from a report read
+        after the line before this one ran, or None."""
+        bundle, focus = self.s.state.get("frontmost_bundle"), self.s.state.get("ax_focus")
+        if not isinstance(bundle, str) or len(bundle) > 255 or not isinstance(focus, dict):
+            return None
+        return bundle if _cmd_serial(focus.get("after_cmd")) >= self.s.serial - 1 else None
 
     async def focus_soon(self):
         """The focused element, once the client has reported it after the last

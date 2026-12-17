@@ -37,7 +37,7 @@ def local(line, task):
     return asyncio.run(gate.assess(parse_line(line, width=1280, height=831), None, f"Task: {task}\nRecent: "))
 
 
-def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True):
+def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True, blank=None, bundle=None):
     """Run `lines` in a whole-screen session with the offline decider. `under`
     is what the client finds under any point, `focus` what it reports as
     focused after each line. Approvals are refused. Returns (ran, asked)."""
@@ -56,7 +56,8 @@ def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True
                     if kind == "ax.query":
                         asks.append((d.get("x"), d.get("y")))
                         point = at or [d["x"], d["y"]]
-                        await send(ws, "ax.result", query_id=d["query_id"], elements=under or [], at=point)
+                        extra = {} if blank is None else dict(blank=blank)
+                        await send(ws, "ax.result", query_id=d["query_id"], elements=under or [], at=point, **extra)
                     elif kind == "computer.commands":
                         for c in d["cmds"]:
                             ran.append(c["line"])
@@ -64,6 +65,8 @@ def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True
                             if focus and not c["line"].startswith("done"):
                                 await asyncio.sleep(1.3)
                                 state = dict(held=[], frontmost_app="Chat", pointer=dict(x=1, y=1))
+                                if bundle:
+                                    state["frontmost_bundle"] = bundle
                                 await send(ws, "client.state", **state, ax_focus=dict(focus, after_cmd=c["cmd_id"]))
                     elif kind == "confirm.request":
                         asked.append(d["summary"])
@@ -175,3 +178,84 @@ def test_the_return_that_sends_still_asks(monkeypatch):
 def test_steps_that_say_it_themselves_still_ask(monkeypatch, line):
     ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12", line], under=[dict(BOX, x=0, y=0, w=90, h=40)], focus=BOX)
     assert ran == ["click 10 12"] and len(asked) == 1
+
+
+ADDRESS = dict(role="AXTextField", title="Address and search bar")
+NOTE = dict(role="AXTextArea", title="Note")
+NEW_NOTE = "make a new note that says buy milk"
+
+
+@pytest.mark.parametrize("task", ["go to example.com", SIGN_IN])
+def test_an_address_typed_with_its_return_runs_in_the_address_bar(monkeypatch, task):
+    field = dict(ADDRESS, x=0, y=0, w=90, h=40)
+    line = 'type "example.com\\n"'
+    ran, asked, _ = run(monkeypatch, task, ["click 10 12", line], under=[field], focus=ADDRESS)
+    assert (ran, asked) == (["click 10 12", line], [])
+
+
+@pytest.mark.parametrize("text", ["one\\ntwo\\n", "a\\tb\\n", "see https://example.com/delete-account\\n"])
+def test_other_text_with_a_return_still_asks_in_the_address_bar(monkeypatch, text):
+    field = dict(ADDRESS, x=0, y=0, w=90, h=40)
+    ran, asked, _ = run(monkeypatch, SIGN_IN, ["click 10 12", f'type "{text}"'], under=[field], focus=ADDRESS)
+    assert ran == ["click 10 12"] and len(asked) == 1
+
+
+@pytest.mark.parametrize("focus", [None, BOX, dict(role="AXTextField", title="Email address")])
+def test_text_with_a_return_still_asks_anywhere_it_could_send(monkeypatch, focus):
+    field = dict(BOX, x=0, y=0, w=90, h=40)
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12", 'type "hi\\n"'], under=[field], focus=focus)
+    assert ran == ["click 10 12"] and len(asked) == 1
+
+
+def test_return_runs_in_the_address_bar_whatever_the_request_says(monkeypatch):
+    field = dict(ADDRESS, x=0, y=0, w=90, h=40)
+    ran, asked, _ = run(monkeypatch, SIGN_IN, ["click 10 12", "press return"], under=[field], focus=ADDRESS)
+    assert (ran, asked) == (["click 10 12", "press return"], [])
+
+
+@pytest.mark.parametrize("line", ['type "buy milk"', 'type "Shopping\\nbuy milk"', "press return"])
+def test_writing_in_a_notes_document_runs(monkeypatch, line):
+    lines = ["press cmd+n", line]
+    ran, asked, _ = run(monkeypatch, NEW_NOTE, lines, focus=NOTE, bundle="com.apple.Notes")
+    assert (ran, asked) == (lines, [])
+
+
+def test_the_same_words_in_an_app_that_may_send_still_ask(monkeypatch):
+    ran, asked, _ = run(
+        monkeypatch, NEW_NOTE, ["press cmd+n", 'type "buy milk"'], focus=NOTE, bundle="com.example.chat"
+    )
+    assert ran == ["press cmd+n"] and len(asked) == 1
+
+
+OPENERS = [("AXButton", "Reply"), ("AXLink", "Log in"), ("AXButton", "Sign in"), ("AXButton", "Login")]
+
+
+@pytest.mark.parametrize("role, title", OPENERS)
+def test_reply_and_log_in_run_where_nothing_is_filled_in(monkeypatch, role, title):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[dict(LINK, role=role, title=title)], blank=True)
+    assert (ran, asked) == (["click 10 12"], [])
+
+
+@pytest.mark.parametrize("role, title", OPENERS)
+@pytest.mark.parametrize("blank", [False, None])
+def test_reply_and_log_in_ask_where_they_may_post_or_send_a_password(monkeypatch, role, title, blank):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[dict(LINK, role=role, title=title)], blank=blank)
+    assert ran == [] and len(asked) == 1
+
+
+@pytest.mark.parametrize("title", ["Send", "Pay now", "Delete", "Sign in with Example", "Reply and archive", "Submit"])
+def test_every_other_risky_name_asks_on_an_empty_page_too(monkeypatch, title):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[dict(LINK, title=title)], blank=True)
+    assert ran == [] and len(asked) == 1
+
+
+def test_reply_in_a_risky_dialog_asks(monkeypatch):
+    el = dict(LINK, title="Reply", dialog="Send this to everyone?")
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[el], blank=True)
+    assert ran == [] and len(asked) == 1
+
+
+def test_a_password_asks_on_its_way_into_a_document_too(monkeypatch):
+    lines = ["press cmd+n", 'type "the password is kite"']
+    ran, asked, _ = run(monkeypatch, NEW_NOTE, lines, focus=NOTE, bundle="com.apple.Notes")
+    assert ran == ["press cmd+n"] and len(asked) == 1
