@@ -675,6 +675,10 @@ public final class ClientSession {
         let bound = config.isPrivate ? capturer?.bound : nil
         let mapping = latest
         let t0 = Date()
+        if let x = q.x, let y = q.y {
+            answerClick(q, x: x, y: y, target: target, bound: bound, mapping: mapping)
+            return
+        }
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
             let (name, els) = AXSearch.elements(of: app, mapping: mapping)
@@ -684,6 +688,25 @@ public final class ClientSession {
                 self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
                                                           frame: mapping.map { [$0.shotW, $0.shotH] }))
                 self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+            }
+        }
+    }
+
+    /// What a click at (x, y) would act on, in the app the click would go to.
+    /// Drive clicks land on the topmost window, which can be a panel of
+    /// another app: then nothing is named, and the brain asks.
+    func answerClick(_ q: AXQuery, x: Int, y: Int, target: String?, bound: ProcessIdentity?, mapping: Mapping?) {
+        let point = mapping.map { m in let g = m.toGlobal(Double(x), Double(y)); return CGPoint(x: g.x, y: g.y) }
+        let pid = target == nil ? point.flatMap { executor.targetPID(at: $0) } : AXSearch.app(target: target, bound: bound)?.processIdentifier
+        let drive = config.mode == .drive
+        axWork.async { [weak self] in
+            var found: [AXElementInfo] = []
+            if let mapping, let point, let pid, !drive || AXNode.systemWide.element(at: point)?.pid == pid {
+                found = AXSearch.clickPath(pid: pid, at: point, mapping: mapping)
+            }
+            DispatchQueue.main.async {
+                self?.send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: found,
+                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, at: [x, y]))
             }
         }
     }

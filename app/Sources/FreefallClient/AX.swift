@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import FreefallCore
 
 /// Thin, fail-soft wrapper over the Accessibility API. Every call returns nil
 /// or false instead of throwing, so the executor can fall back to events.
@@ -157,11 +158,8 @@ public struct AXNode: CustomStringConvertible {
         return nil
     }
 
-    public static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
-    public static let pressRoles: Set<String> = [
-        "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
-        "AXLink", "AXDisclosureTriangle", "AXMenuBarItem", "AXTab",
-    ]
+    public static let textRoles = ElementContext.textRoles
+    public static let pressRoles = ElementContext.pressRoles
 
     public var isText: Bool { Self.textRoles.contains(role) }
     public var isPressable: Bool { Self.pressRoles.contains(role) || actions.contains(kAXPressAction) && role != "AXWindow" }

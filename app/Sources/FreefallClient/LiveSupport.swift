@@ -110,6 +110,27 @@ public enum AXSearch {
         return (a.localizedName, out)
     }
 
+    /// What a click at `p` acts on in this app (`ElementContext.clickPath`),
+    /// found with the hit test the click itself uses. Names only: no value
+    /// but a static text's, which is its name on screen.
+    static func clickPath(pid: pid_t, at p: CGPoint, mapping m: Mapping) -> [AXElementInfo] {
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.5)
+        guard let hit = app.elementOrDeepest(at: p) else { return [] }
+        return ElementContext.clickPath(from: hit).map { n in
+            let f = n.frame ?? CGRect(origin: p, size: .zero)
+            let p0 = m.toShot(f.minX, f.minY) ?? (x: 0, y: 0), p1 = m.toShot(f.maxX, f.maxY) ?? p0
+            let title = n.title.isEmpty && n.role == "AXStaticText" ? n.value ?? "" : n.title
+            return AXElementInfo(role: reportedRole(role: n.role, subrole: n.subrole),
+                                 title: String(title.prefix(ElementContext.nameLimit)).nilIfEmpty,
+                                 label: String(n.label.prefix(ElementContext.nameLimit)).nilIfEmpty,
+                                 placeholder: n.string("AXPlaceholderValue")?.nilIfEmpty, id: n.identifier.nilIfEmpty,
+                                 x: p0.x, y: p0.y, w: max(1, p1.x - p0.x), h: max(1, p1.y - p0.y),
+                                 help: String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit)).nilIfEmpty,
+                                 dialog: ElementContext.inheritedDialogText(n).nilIfEmpty)
+        }
+    }
+
     /// The app's open menus, popovers, sheets and dialogs, found cheaply
     /// (a few attribute reads, no tree walk): dialog windows, sheets and
     /// popovers directly in a window, menus and popovers hanging off the

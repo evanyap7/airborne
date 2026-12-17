@@ -245,6 +245,10 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 public struct AXQuery: Codable, Equatable, Sendable {
     public var query_id: String
     public var app: String?
+    /// With both, the query is about one point (frame pixels): what does a
+    /// click there act on?
+    public var x: Int?
+    public var y: Int?
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -301,12 +305,15 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var windows: [[Int]]?
     /// [width, height] of the frame these pixel coordinates belong to.
     public var frame: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil) {
+    /// The point [x, y] the query asked about, when it had one.
+    public var at: [Int]?
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, at: [Int]? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
+        self.at = at
     }
 }
 

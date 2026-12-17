@@ -7,6 +7,13 @@ import Foundation
 public enum ElementContext {
     public static let dialogLimit = 200
     public static let nameLimit = 120
+    public static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+    public static let pressRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
+        "AXLink", "AXDisclosureTriangle", "AXMenuBarItem", "AXTab",
+    ]
+    /// How far out from the hit element a click looks for its control.
+    public static let clickDepth = 4
 
     /// A container whose title and text make the context of the buttons in
     /// it: a sheet, a dialog or alert window, or a web page's dialog (a group
@@ -87,6 +94,22 @@ public enum ElementContext {
             stack.append(contentsOf: n.children.reversed())
         }
         return dialogText(title: title, texts: texts)
+    }
+
+    /// What a click on `hit` acts on: `hit`, then what encloses it, out to the
+    /// first control, as `Executor.axClick` looks for it. Without a control
+    /// the last one is whatever is there. Empty for a password field.
+    public static func clickPath<N: ContextNode>(from hit: N) -> [N] {
+        var out: [N] = []
+        var node: N? = hit
+        while let n = node, out.count < clickDepth {
+            let role = n.role
+            if isSecure(role: role, subrole: n.subrole) { return [] }
+            out.append(n)
+            if textRoles.contains(role) || pressRoles.contains(role) { break }
+            node = n.parent
+        }
+        return out
     }
 
     /// The dialog text an open container inherits when the walk starts at

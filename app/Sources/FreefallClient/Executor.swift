@@ -470,7 +470,7 @@ public final class Executor {
     /// Press a button-like element, or focus a text element.
     func axClick(_ hit: AXNode, planned: [OSEvent], cursor: CGPoint) -> ExecOutcome? {
         var node: AXNode? = hit
-        for _ in 0..<4 {
+        for _ in 0..<ElementContext.clickDepth {
             guard let n = node else { break }
             if n.isText {
                 let t = clock.now()
