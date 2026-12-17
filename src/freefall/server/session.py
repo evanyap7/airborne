@@ -1582,6 +1582,19 @@ class Session:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
 
+    async def ax_at(self, x, y):
+        """What a click at this frame pixel acts on: the element under it,
+        then out to the control that takes the click. [] when the client
+        cannot say: no such query, nothing there, a password field, or an
+        answer about somewhere else (an older client lists the front app)."""
+        if "ax.query" not in self.capabilities:
+            return []
+        key = "ax_" + uuid.uuid4().hex
+        reply = await self.request(key, "ax.query", 2.0, query_id=key, x=x, y=y)
+        if not reply or reply.get("at") != [x, y]:
+            return []
+        return [e for e in reply.get("elements", []) if isinstance(e, dict)]
+
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard
         keeps dropping frames until they arrive."""

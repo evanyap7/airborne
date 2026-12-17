@@ -74,7 +74,7 @@ from ..commands import (
 )
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
-from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
+from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risk_level, risky
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -1577,6 +1577,24 @@ def plain_line(text: str) -> bool:
     return not has_line_break(text) and not any(unicodedata.category(ch) in ("Cc", "Cf") for ch in text)
 
 
+UNKNOWN_FOCUS = "the focused element is unknown"
+# What a click or typed text can be trusted to land on by name. Anything else
+# (a group, an image, a row) does whatever the app made it do.
+FIELD_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
+CONTROL_ROLES = FIELD_ROLES | {
+    "AXButton",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXMenuItem",
+    "AXMenuButton",
+    "AXPopUpButton",
+    "AXLink",
+    "AXDisclosureTriangle",
+    "AXMenuBarItem",
+    "AXTab",
+}
+
+
 @dataclass
 class Verdict:
     action: str  # allow | confirm | deny
@@ -1586,6 +1604,9 @@ class Verdict:
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
     answer: str = ""  # why a confirmation was denied: declined (a no) | unanswered
+    # Asks only because nobody could say what the line lands on: the request's
+    # words made it risky, or a space may press a button. `landed` settles it.
+    unseen: bool = False
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -1864,7 +1885,9 @@ class SafetyGate:
 
     async def risk(
         self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = ()
-    ) -> tuple[float | None, float, str]:
+    ) -> tuple[float | None, float, str, bool]:
+        """(score, ms, backend, by_request): by_request is True when only the
+        request's words reached the threshold, not the line itself."""
         question = q.risk(self.levels)
         # The element's role and name come from the target app: their own
         # line, marked untrusted, like the app state in step_done questions.
@@ -1876,7 +1899,9 @@ class SafetyGate:
         t0 = time.perf_counter()
         answers = None
         backend = ""
-        if self.decider is not None:
+        # The offline decider is the keyword check below, not a second opinion.
+        offline = isinstance(self.decider, LocalDecider)
+        if self.decider is not None and not offline:
             try:
                 # asyncio.timeout, not wait_for: a turn the brain cancels must
                 # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).
@@ -1902,7 +1927,7 @@ class SafetyGate:
                 backend = f"{backend} (decider returned {problem})"
             if score is None or not getattr(self.decider, "text_only", False):
                 ms = (time.perf_counter() - t0) * 1000
-                return score, ms, backend
+                return score, ms, backend, False
         # The keyword heuristic cannot see the screen. With an element it
         # knows what is pressed or typed into (button "Send"), so the
         # action alone decides and "send Bob the report" does not make
@@ -1910,11 +1935,15 @@ class SafetyGate:
         # typing says nothing about its target: then the task decides,
         # so a click that may hit Send or Pay in a send/pay task asks.
         # Space and Return keep the task too even with a known focus:
-        # Return in a compose box sends ("send Bob the report").
+        # Return in a compose box sends ("send Bob the report"). `open` names
+        # its own target, and opening Mail sends nothing. Chosen as the decider,
+        # the offline check reads the task for every other line: only what the
+        # client finds there (`landed`) lifts that.
         # A text-only decider cannot see a pixel target either (it scored
         # `click 812 640` in "reply to Bob" 0.03), so it never scores below this.
         decided = score if answers is not None else None
-        answers = await self.fallback.decide([question], text=text if not what or is_focus_key(cmd) else action)
+        by_request = cmd.verb != "open" and (not what or offline or is_focus_key(cmd))
+        answers = await self.fallback.decide([question], text=text if by_request else action)
         backend = backend or "local"
         ms = (time.perf_counter() - t0) * 1000
         a = risk_answer(answers, question.name)
@@ -1923,7 +1952,44 @@ class SafetyGate:
             backend = f"{backend} (offline check returned no usable risk score)"
         elif decided is not None:
             score = max(score, decided)
-        return score, ms, backend
+        by_request = (
+            by_request
+            and score is not None
+            and score >= self.threshold
+            and (decided is None or decided < self.threshold)
+            and self.local_risk(action) < self.threshold
+        )
+        return score, ms, backend, by_request
+
+    def local_risk(self, text: str) -> float:
+        return risk_level(text, self.levels) / max(1, self.levels - 1)
+
+    def can_look(self, cmd: Command, held: Iterable[str] = ()) -> bool:
+        """`landed` can settle the line: a plain click, or one line of plain
+        text. Not with a key or button held, which changes what it does."""
+        if self.held_keys(held) or self.mouse_held(held):
+            return False
+        if cmd.verb in ("click", "double"):
+            return "x" in cmd.args
+        return cmd.verb == "type" and plain_line(cmd.args["text"])
+
+    def landed(self, cmd: Command, v: Verdict, els: Sequence[dict]) -> Verdict:
+        """An `unseen` verdict, now that the client said what the line lands
+        on: `els`, from what is under the point out to the control that takes
+        the click, or the focused field. Any risky name on the way asks and is
+        named; a named control with no risky name runs. Nothing, no control
+        or no name of its own: `v`, which asks."""
+        names = [el for el in els if element_names(el)]
+        for el in names:
+            floor = self.floor(cmd, "", [el])
+            if not floor and self.local_risk(f"{cmd.raw}\n{self._describe(cmd, '', [el])}") >= self.threshold:
+                floor = f"target is {element_describe(el)}"
+            if floor:
+                return Verdict("confirm", floor, v.risk, v.decision_ms, v.backend)
+        roles = FIELD_ROLES if cmd.verb == "type" else CONTROL_ROLES
+        if not els or els[-1].get("role") not in roles or not element_name(els[-1]):
+            return v
+        return Verdict("allow", f"lands on {element_describe(els[-1])}", 0.0, v.decision_ms, v.backend)
 
     async def assess(
         self,
@@ -1957,10 +2023,10 @@ class SafetyGate:
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets)
+            score, ms, backend, by_request = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
-                floor = "the focused element is unknown"
+                floor = UNKNOWN_FOCUS
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
@@ -1977,7 +2043,7 @@ class SafetyGate:
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
-                floor = "the focused element is unknown"
+                floor = UNKNOWN_FOCUS
             if score is None:
                 # No usable score (a broken decider, see risk()): ask rather
                 # than read nothing as "no risk".
@@ -1993,6 +2059,8 @@ class SafetyGate:
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
+            if v.action == "confirm" and score is not None and (by_request or score < self.threshold):
+                v.unseen = floor in ("", UNKNOWN_FOCUS) and self.can_look(cmd, held)
         return v or Verdict("allow")
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:

@@ -1,0 +1,177 @@
+"""A step asks because of what it lands on, not because of the request's words.
+
+In a whole-screen session the brain has no element table, so every click and
+every typed line in "help me sign in" or "reply to this message" was scored by
+the request's words and asked. Now the client is asked what is under the point
+and the focus report says what is typed into. A target that cannot be named
+still asks. No TCP, model or OS input.
+"""
+
+import asyncio
+import json
+
+import pytest
+
+from brain_host import as_brain_host
+from freefall.commands import parse_line
+from freefall.decide.local import LocalDecider
+from freefall.safety.gate import SafetyGate
+from test_background_recovery import planner
+from test_server import ack, client, send
+
+REQUESTS = [
+    "help me sign in to this site",
+    "log in with the extension in the toolbar",
+    "type in this chat that lunch is at noon and send it",
+    "reply to this email saying thanks",
+    "scroll down my posts and open the first one",
+]
+SIGN_IN, REPLY = REQUESTS[0], REQUESTS[3]
+LINK = dict(role="AXLink", title="Profile", x=0, y=0, w=40, h=20)
+SEND = dict(role="AXButton", title="Send", x=0, y=0, w=40, h=20)
+BOX = dict(role="AXTextArea", title="Type a message")
+
+
+def local(line, task):
+    gate = SafetyGate(LocalDecider(), live=True, platform="macos")
+    return asyncio.run(gate.assess(parse_line(line, width=1280, height=831), None, f"Task: {task}\nRecent: "))
+
+
+def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True):
+    """Run `lines` in a whole-screen session with the offline decider. `under`
+    is what the client finds under any point, `focus` what it reports as
+    focused after each line. Approvals are refused. Returns (ran, asked)."""
+    as_brain_host(monkeypatch, "macos")
+    planner(monkeypatch, [lines, ['done "ok"']], [])
+    ran, asked, asks = [], [], []
+
+    async def main():
+        async with client("background", platform="macos", capabilities=["ax.query"] if query else []) as (ws, s):
+            s.cfg.provider, s.cfg.decider = "openrouter:test/planner", "local"
+            await send(ws, "input.text.append", text=task)
+            async with asyncio.timeout(20):
+                while True:
+                    event = json.loads(await ws.recv())
+                    kind, d = event["type"], event["data"]
+                    if kind == "ax.query":
+                        asks.append((d.get("x"), d.get("y")))
+                        point = at or [d["x"], d["y"]]
+                        await send(ws, "ax.result", query_id=d["query_id"], elements=under or [], at=point)
+                    elif kind == "computer.commands":
+                        for c in d["cmds"]:
+                            ran.append(c["line"])
+                            await ack(ws, c)
+                            if focus and not c["line"].startswith("done"):
+                                await asyncio.sleep(1.3)
+                                state = dict(held=[], frontmost_app="Chat", pointer=dict(x=1, y=1))
+                                await send(ws, "client.state", **state, ax_focus=dict(focus, after_cmd=c["cmd_id"]))
+                    elif kind == "confirm.request":
+                        asked.append(d["summary"])
+                        await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=False)
+                    elif kind == "task.updated" and d.get("state") in ("done", "failed", "stopped", "cancelled"):
+                        return
+
+    asyncio.run(main())
+    return [line for line in ran if not line.startswith("done")], asked, asks
+
+
+@pytest.mark.parametrize("task", REQUESTS)
+def test_opening_an_app_is_not_scored_by_the_request(task):
+    assert local('open "Google Chrome"', task).action == "allow"
+
+
+def test_an_address_that_is_risky_itself_still_asks():
+    assert local('open "https://example.com/delete-account"', "open this").action == "confirm"
+
+
+@pytest.mark.parametrize("task", REQUESTS)
+def test_a_click_on_a_harmless_control_runs(monkeypatch, task):
+    ran, asked, asks = run(monkeypatch, task, ["click 10 12"], under=[LINK])
+    assert (ran, asked, asks) == (["click 10 12"], [], [(10, 12)])
+
+
+def test_a_click_on_send_asks_and_says_so(monkeypatch):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[SEND])
+    assert (ran, asked) == ([], ['click 10 12 (button "Send")'])
+
+
+def test_a_risky_name_anywhere_on_the_way_to_the_control_asks(monkeypatch):
+    icon = dict(role="AXImage", title="Pay now", x=0, y=0, w=10, h=10)
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[icon, LINK])
+    assert ran == [] and asked == ['click 10 12 (image "Pay now")']
+
+
+@pytest.mark.parametrize(
+    "under",
+    [
+        [],  # nothing there, or a password field, which is never listed
+        [dict(LINK, title="")],
+        [dict(LINK, title="", ancestor="Toolbar")],  # only its surroundings have a name
+        [dict(LINK, role="AXGroup")],  # no control: what a click does there is anyone's guess
+    ],
+)
+def test_a_click_on_something_unnamed_still_asks(monkeypatch, under):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=under)
+    assert ran == [] and len(asked) == 1
+
+
+def test_an_answer_about_another_point_is_not_used(monkeypatch):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[LINK], at=[60, 60])
+    assert ran == [] and len(asked) == 1
+
+
+def test_a_client_that_cannot_say_still_asks(monkeypatch):
+    ran, asked, asks = run(monkeypatch, REPLY, ["click 10 12"], query=False)
+    assert ran == [] and len(asked) == 1 and asks == []
+
+
+def test_a_click_with_a_key_held_still_asks(monkeypatch):
+    ran, asked, asks = run(monkeypatch, REPLY, ["hold control", "click 10 12"], under=[LINK])
+    assert "click 10 12" not in ran and len(asked) == 1 and asks == []
+
+
+def test_a_harmless_request_looks_nothing_up(monkeypatch):
+    ran, asked, asks = run(monkeypatch, "show me the first result", ["click 10 12"], under=[LINK])
+    assert (ran, asked, asks) == (["click 10 12"], [], [])
+
+
+@pytest.mark.parametrize("text", ["hi", "freefall is okay"])
+def test_typing_into_a_named_field_runs_after_the_click_on_it(monkeypatch, text):
+    field = dict(BOX, x=0, y=0, w=90, h=40)
+    line = f'type "{text}"'
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12", line], under=[field], focus=BOX)
+    assert (ran, asked) == (["click 10 12", line], [])
+
+
+@pytest.mark.parametrize(
+    "focus",
+    [
+        dict(role="AXSecureTextField", title="Master key"),
+        dict(role="AXTextField", title="Password"),
+        dict(role="AXTextField", title=""),
+        dict(role="AXButton", title="Archive"),  # a space would press it
+    ],
+)
+def test_typing_anywhere_else_still_asks(monkeypatch, focus):
+    field = dict(BOX, x=0, y=0, w=90, h=40)
+    ran, asked, _ = run(monkeypatch, SIGN_IN, ["click 10 12", 'type "a b"'], under=[field], focus=focus)
+    assert ran == ["click 10 12"] and len(asked) == 1
+
+
+def test_typing_with_no_fresh_focus_report_still_asks(monkeypatch):
+    field = dict(BOX, x=0, y=0, w=90, h=40)
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12", 'type "hi there"'], under=[field])
+    assert ran == ["click 10 12"] and len(asked) == 1
+
+
+def test_the_return_that_sends_still_asks(monkeypatch):
+    ran, asked, _ = run(
+        monkeypatch, REPLY, ["click 10 12", "press return"], under=[dict(BOX, x=0, y=0, w=90, h=40)], focus=BOX
+    )
+    assert ran == ["click 10 12"] and len(asked) == 1
+
+
+@pytest.mark.parametrize("line", ['type "my password is x"', 'type "hi\\n"', "drag 10 10 40 40"])
+def test_steps_that_say_it_themselves_still_ask(monkeypatch, line):
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12", line], under=[dict(BOX, x=0, y=0, w=90, h=40)], focus=BOX)
+    assert ran == ["click 10 12"] and len(asked) == 1

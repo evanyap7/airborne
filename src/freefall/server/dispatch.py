@@ -5,6 +5,7 @@ import base64
 import math
 import os
 import re
+import time
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -125,6 +126,7 @@ def _reported_name(name: str) -> str:
 BLIND_AFTER_S = 3  # a request waits this long for the screen before it is tried without one
 BLIND_REPLY_S = 15  # and that try takes at most this long
 CONFIRM_WAIT_S = 60  # how long an approval stays open
+FOCUS_WAIT_S = 2.5  # for a focus report newer than the last line: FOCUS_REPORT_LAG_S, a report every 0.5 s
 
 
 class WireGate(SafetyGate):
@@ -150,6 +152,7 @@ class WireGate(SafetyGate):
 
         self.held = session.held
         self.line = session.typed_line
+        self.client_focus = lambda: None  # SessionBrain's, once it has the gate
 
     def reported_held(self) -> set[str]:
         """Keys the client says are down (client.state `held`), named as the
@@ -198,7 +201,28 @@ class WireGate(SafetyGate):
         await s.label("Working")
         return None if approved is None else approved is True  # None: nobody answered
 
+    async def look(self, cmd, v):
+        """Settle a line that asks only because its target is unknown: ask the
+        client what is there. It runs here, in command order, so the lines
+        before this one have run and the answer is about the screen as it is."""
+        if not self.can_look(cmd):
+            return v
+        if cmd.verb == "type":
+            field = await self.focus_soon()
+            return self.landed(cmd, v, [field] if field else [])
+        return self.landed(cmd, v, await self.s.ax_at(cmd.args["x"], cmd.args["y"]))
+
+    async def focus_soon(self):
+        """The focused element, once the client has reported it after the last
+        line that moved focus; None when no report comes in FOCUS_WAIT_S."""
+        deadline = time.monotonic() + FOCUS_WAIT_S
+        while (field := self.client_focus()) is None and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        return field
+
     async def finalize(self, cmd, v):
+        if v.action == "confirm" and v.unseen and self.live and self.confirmations:
+            v = await self.look(cmd, v)
         v = self.ordered_verdict(cmd, v)
         s = self.s
         await s.emit(
@@ -484,6 +508,8 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+        if isinstance(self.gate, WireGate):
+            self.gate.client_focus = self.client_focus
 
     async def _run(self, task):
         # A scripted planner has one script, for the screen: nothing to ask it.
