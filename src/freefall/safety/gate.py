@@ -1585,6 +1585,7 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    answer: str = ""  # why a confirmation was denied: declined (a no) | unanswered
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -2084,16 +2085,17 @@ class SafetyGate:
         """Ask the user for confirmation in command order."""
         v = self.ordered_verdict(cmd, v)
         if v.action == "confirm" and self.live:
-            ok = False
+            ok = None  # nobody answered: denied like a no, but named as what it is
             if self.confirm is not None:
                 try:
                     ok = await self.confirm(cmd, v)
                 except Exception:
-                    ok = False
+                    ok = None
             if ok:
                 v.action, v.reason = "allow", v.reason + " (confirmed by user)"
             else:
                 v.action, v.reason = "deny", v.reason + " (not confirmed)"
+                v.answer = "unanswered" if ok is None else "declined"
         if v.action != "deny":
             if cmd.verb == "hold":
                 self.held.add(cmd.args["key"])

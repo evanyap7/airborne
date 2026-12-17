@@ -3,6 +3,7 @@
 import base64
 import math
 import os
+import re
 import uuid
 from contextlib import suppress
 from io import BytesIO
@@ -118,6 +119,9 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+CONFIRM_WAIT_S = 60  # how long an approval stays open
+
+
 class WireGate(SafetyGate):
     def __init__(self, session, decider):
         self.s = session
@@ -180,14 +184,14 @@ class WireGate(SafetyGate):
         approved = await s.request(
             key,
             "confirm.request",
-            60,
+            CONFIRM_WAIT_S,
             confirm_id=key,
             cmd_id=s.cmd_id,
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
-            countdown_s=60,
+            countdown_s=CONFIRM_WAIT_S,
         )
         await s.label("Working")
-        return approved is True
+        return None if approved is None else approved is True  # None: nobody answered
 
     async def finalize(self, cmd, v):
         v = self.ordered_verdict(cmd, v)
@@ -378,6 +382,65 @@ RECOVERY_HINTS = {
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
 }
+# What the user reads when a refused line ends the task: "Task stopped: ..."
+ACTION_WORDS = {
+    "click": "a click",
+    "double": "a double click",
+    "drag": "a drag",
+    "type": "typing",
+    "press": "a key press",
+    "hold": "holding a key",
+    "release": "letting go of a key",
+    "scroll": "a scroll",
+    "move": "a pointer move",
+    "open": "opening an app or link",
+    "copy": "a copy",
+    "el_press": "a button press",
+    "el_type": "typing",
+    "el_focus": "selecting a field",
+}
+REFUSED_BECAUSE = {
+    "no_target_app": "no app was receiving input",
+    "target_not_front": "the shared app was not in front",
+    "target_changed": "the app changed while it ran",
+    "off_target_app": "this session only acts in its shared app",
+    "off_target_window": "another window covered that spot",
+    "off_target_element": "that element is not in the app being used",
+    "element_disabled": "that element is disabled",
+    "background_focus": "it would bring an app to the front, which Background mode never does",
+    "open_not_found": "no app or folder has that name",
+    "open_failed": "the app or folder did not open",
+    "open_timeout": "the app took too long to open",
+    "open_invalid_url": "the link is not valid",
+    "open_scheme_refused": "only web and mail links can be opened",
+    "ax_focus_failed": "the field did not accept focus",
+    "selection_unverified": "the selected text could not be checked",
+    "replacement_unverified": "the new text could not be checked",
+    "no_frame_mapping": "the screen picture it was planned on is gone",
+    "stale_target": "the screen changed first",
+    "drive_consent": "Drive mode is not allowed yet",
+    "mode_unavailable": "that mode is not available",
+    "no acknowledgement": "the app did not answer in time",
+}
+
+
+def stop_reason(cmd, error, verdict=None) -> str:
+    """Why a refused line ended the task, in plain words. It reaches the
+    overlay, History and brain.log, so it names the kind of action only: never
+    typed text, the name of an element, or free text a client sent."""
+    what = ACTION_WORDS.get(cmd.verb, "an action")
+    if verdict is not None and verdict.action == "deny":
+        if verdict.answer == "declined":
+            return f"you said no to {what}"
+        if verdict.answer == "unanswered":
+            return f"{what} needed your approval and nobody answered"
+        return f"a safety rule blocked {what} ({verdict.reason})"
+    code = str(error or "").split(":")[0].strip()
+    if code in REFUSED_BECAUSE:
+        return f"{what} was refused because {REFUSED_BECAUSE[code]}"
+    return f"the app refused {what}" + (f" ({code})" if re.fullmatch(r"[a-z][a-z_ ]{0,39}", code) else "")
+
+
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
@@ -557,14 +620,14 @@ class SessionBrain(Brain):
             self.interrupt("command rejected")
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
-                    self.killswitch.trigger("no fresh frame")
+                    self.killswitch.trigger("the screen changed and no new picture of it arrived")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger("command failed or denied")
+                self.killswitch.trigger(stop_reason(cmd, error, self._verdict))
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
@@ -603,7 +666,9 @@ class SessionBrain(Brain):
             self._recoveries += 1
             self.feedback.append(why)
         else:
-            self.killswitch.trigger("command failed or denied")
+            self.killswitch.trigger(
+                f"the text was over {WINDOWS_DRIVE_TYPE_CHARS} characters, too long to type at once"
+            )
         return True
 
     async def report(self, timing):
