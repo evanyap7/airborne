@@ -326,6 +326,7 @@ public final class ClientSession {
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
+        unwatchDisplays()
         capturing = true  // no more retries
         capturer?.stop()
         // Electron apps and browsers asked for their accessibility tree go
@@ -414,6 +415,9 @@ public final class ClientSession {
         c.onHold = { [weak self] why, since in
             DispatchQueue.main.async { self?.heldFrames(why, since: since) }
         }
+        c.onEnded = { [weak self, weak c] why in
+            DispatchQueue.main.async { if let c { self?.captureEnded(c, why) } }
+        }
         c.onError = { [weak self] e in
             DispatchQueue.main.async {
                 self?.events.log(e)
@@ -427,14 +431,26 @@ public final class ClientSession {
         capturer = c
         capturing = true
         Task {
-            do { try await c.start() } catch {
+            do { try await beginCapture(c) } catch {
                 await MainActor.run {
                     self.captureStartFailed(c, error: error, permitted: ScreenCapturer.hasPermission)
                 }
             }
         }
         watchTargetApp()
+        watchDisplays()
     }
+
+    /// Replaceable in tests: starts a capturer, and runs something later on the main queue.
+    var beginCapture: (ScreenCapturer) async throws -> Void = { try await $0.start() }
+    var later: (Double, @escaping () -> Void) -> Void = { gap, run in
+        DispatchQueue.main.asyncAfter(deadline: .now() + gap, execute: run)
+    }
+    var recovery = CaptureRecovery()
+    var captureTry = 0  // a retry that waited past a newer one does nothing
+    /// The user stopped sharing in macOS's own menu: only a new session shares again.
+    var sharingTurnedOff = false
+    var displayObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
     private var lastCaptureFailure: String?
 
@@ -453,6 +469,8 @@ public final class ClientSession {
             message = "Screen capture failed. Try reconnecting."
         }
         events.log("capture failed: \(cause.domain) (\(cause.code))")
+        // A missing permission or app to share needs the user; the rest may pass.
+        if permitted, cause.domain != "Freefall" { retryCapture() }
         // Launching any app can trigger a retry in Private mode.
         guard lastCaptureFailure != message else { return }
         lastCaptureFailure = message
@@ -473,7 +491,7 @@ public final class ClientSession {
         let ws = NSWorkspace.shared.notificationCenter
         let retry: (Notification) -> Void = { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                guard let self, self.connection.isOpen, !self.capturing else { return }
+                guard let self, self.connection.isOpen, !self.capturing, !self.sharingTurnedOff else { return }
                 self.capturer?.stop()
                 self.events.log("capture: retrying target app")
                 self.startCapture()
@@ -510,6 +528,7 @@ public final class ClientSession {
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
         resumeInput()
+        wantScreen()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
@@ -581,6 +600,7 @@ public final class ClientSession {
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
         talk.begin(keeping: config.onDeviceSpeech != nil)
+        wantScreen()  // back by the time the user has finished speaking
     }
 
     /// Push to talk released. Carries the pointer at that moment, so a spoken
@@ -701,6 +721,7 @@ public final class ClientSession {
     func sendFrame(_ f: CapturedFrame) {
         guard connection.isOpen, mayTalk else { return }
         lastCaptureFailure = nil
+        recovery.reset()
         lastFrameSeq = max(lastFrameSeq, f.seq)
         // A frame goes out: whatever held frames before (even a capture that
         // was restarted while holding) is over.
@@ -807,7 +828,7 @@ public final class ClientSession {
 
     /// Frames held for a while (SecureFieldMask): the brain pauses until they
     /// flow again, and the user sees why.
-    var framesHeld: (why: SecureFieldMask.Hold, since: Double)?
+    var framesHeld: (why: String, since: Double)?
     /// The last frame seq sent this session, across capture restarts.
     var lastFrameSeq: UInt32 = 0
 
@@ -822,13 +843,14 @@ public final class ClientSession {
     }
 
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
+        if let why { overlay?.model.showError(why.overlayText) }
+        holdFrames(why?.rawValue, since: since)
+    }
+
+    /// Tell the brain why no frames come (nil: they do again).
+    func holdFrames(_ why: String?, since: Double) {
         framesHeld = why.map { ($0, since) }
-        if let why {
-            events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
-            overlay?.model.showError(why.overlayText)
-        } else {
-            events.log("frames flow again")
-        }
+        events.log(why.map { "frames held for \(Int(clock.now() - since)) s: \($0)" } ?? "frames flow again")
         lastState = nil  // report the change now
         publishState(force: true)
     }
@@ -872,7 +894,7 @@ public final class ClientSession {
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
             frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
-        s.frames_held = framesHeld?.why.rawValue
+        s.frames_held = framesHeld?.why
         s.frames_held_since = framesHeld?.since
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s

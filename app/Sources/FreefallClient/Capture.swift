@@ -179,6 +179,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.async { [self] in
             snapshotFilter = filter
             lastCallback = clock.now()
+            delivering = true
             if !stopped { startWatchdog() }
         }
         if stopped { stop() }  // stop() raced the asynchronous start
@@ -515,7 +516,13 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
         onError?("capture stopped: \(error.localizedDescription)")
+        onEnded?(Self.ending(error))
     }
+
+    /// Capture ended on its own (never after `stop()`). Called on any queue.
+    var onEnded: ((Ending) -> Void)?
+    /// The stream started and delivers on `queue`.
+    var delivering = false
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen else { return }
@@ -536,6 +543,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// When the stream last called back (session clock).
     var lastCallback: Double = -1
     var snapshotPending = false
+    /// The last screenshot asked for has not come (yet).
+    var snapshotMissed = false
+    var lastPicture = -Double.infinity
+    static let silenceLimit = 3.0
     var watchdog: DispatchSourceTimer?
     /// The stream's current content filter, for `snapshot`.
     var snapshotFilter: SCContentFilter?
@@ -553,16 +564,32 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// with the same filter and configuration and handle it like a stream
     /// frame: same geometry check, Private-mode binding and password mask.
     /// New pixels, never an old frame with a new time. Runs on the capture queue.
+    ///
+    /// A screenshot that fails or never comes, with no callback for
+    /// `silenceLimit` s either, means the stream is gone: macOS does not
+    /// always say so.
     func quietTick() {
-        guard !stopped, !snapshotPending, !regionPending else { return }
+        guard !stopped else { return }
         let asked = clock.now()
+        if snapshotMissed, asked - max(lastCallback, lastPicture) >= Self.silenceLimit {
+            snapshotMissed = false
+            lastPicture = asked  // said once, then given as long again
+            onEnded?(.silent)
+            return
+        }
+        guard !snapshotPending, !regionPending else { return }
         guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
         snapshotPending = true
+        snapshotMissed = true
         let generation = filterGeneration
         snapshot(configuration(for: display)) { [weak self] pb in
             guard let self else { return }
             self.queue.async {
                 self.snapshotPending = false
+                if pb != nil {
+                    self.snapshotMissed = false
+                    self.lastPicture = self.clock.now()
+                }
                 // A stream callback since speaks for the screen itself; a
                 // filter change since (display move) makes the picture stale.
                 guard let pb, !self.stopped, self.lastCallback < asked, self.filterGeneration == generation else { return }
