@@ -276,8 +276,9 @@
     "ConfirmReply": {
       "x-events": ["confirm.reply"], "x-direction": "client-to-brain", "x-swift": "ConfirmReply",
       "type": "object", "required": ["confirm_id", "approved"], "additionalProperties": false,
-      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"}},
-      "examples": [{"confirm_id": "0004", "approved": false}]
+      "properties": {"confirm_id": {"type": "string"}, "approved": {"type": "boolean"},
+        "expired": {"type": "boolean", "description": "The question closed without an answer: not approved, and not a no either. The brain pauses the task. Absent: the user answered."}},
+      "examples": [{"confirm_id": "0004", "approved": false}, {"confirm_id": "0004", "approved": false, "expired": true}]
     },
     "ClientState": {
       "x-events": ["client.state"], "x-direction": "client-to-brain", "x-swift": "ClientState",

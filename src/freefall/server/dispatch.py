@@ -438,7 +438,7 @@ def stop_reason(cmd, error, verdict=None) -> str:
         if verdict.answer == "declined":
             return f"you said no to {what}"
         if verdict.answer == "unanswered":
-            return f"{what} needed your approval and nobody answered"
+            return f"{what} needed your approval and nobody answered. Say continue to pick it up again"
         return f"a safety rule blocked {what} ({verdict.reason})"
     code = str(error or "").split(":")[0].strip()
     if code in REFUSED_BECAUSE:

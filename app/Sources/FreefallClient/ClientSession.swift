@@ -19,10 +19,10 @@ public struct SessionConfig {
     /// Ask before sending, deleting, paying or entering credentials. Off: ask
     /// only before quitting an app or closing a window or tab.
     public var confirmations = true
-    /// How long the confirmation pill waits before answering no. The brain's
-    /// countdown is a backstop (it keeps the request open longer); Settings
-    /// picks this shorter one. 10 matches the old hard cap.
-    public var confirmCountdown: Double = 10
+    /// How long the confirmation pill waits for an answer. Never longer than
+    /// the brain's own countdown; Settings can pick a shorter one. Running
+    /// out is told to the brain as no answer, which pauses the task.
+    public var confirmCountdown: Double = 60
     public var capture = CaptureOptions()
     /// Private mode with a target app: frames, element tables, AX answers and
     /// the reported frontmost app stay limited to that app.
@@ -309,7 +309,9 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
-            self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
+            guard let self else { return }
+            let expired = self.overlay?.model.confirmExpired ?? false
+            self.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok, expired: expired))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
             guard let self, !self.stopped else { return }

@@ -307,7 +307,7 @@ If screen capture cannot start, the overlay says why. Check Screen Recording for
 
 In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when Freefall asks for approval.
 
-In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
+In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a pill with Cancel and Allow. It waits up to a minute; without an answer the task pauses, and "continue" picks it up again:
 
 <p align="center">
   <img src="assets/freefall-app-confirm-light.png" alt="A confirmation pill over a Directory window: Press Search in 30 seconds, with Cancel and Now buttons, while the paused Freefall companion waits on the Search button." width="600">

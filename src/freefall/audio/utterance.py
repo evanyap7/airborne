@@ -132,9 +132,17 @@ _LEAD = re.compile(rf"^(?:(?:{_POLITE})\s+)+")
 _TRAIL = re.compile(rf"(?:\s+(?:{_POLITE}))+$")
 
 
+def _bare(text: str) -> str:
+    return _TRAIL.sub("", _LEAD.sub("", _norm(clean_transcript(text)))).strip()
+
+
+def is_continue(text: str) -> bool:
+    """Only the bare words: "continue the report" is a request of its own."""
+    return _bare(text) in {"continue", "go on", "resume", "carry on", "keep going"}
+
+
 def is_stop(text: str) -> bool:
-    s = _norm(clean_transcript(text))
-    s = _TRAIL.sub("", _LEAD.sub("", s)).strip()
+    s = _bare(text)
     if s in _STOP_WORDS:
         return True
     # "stop, stop" / "arrête arrête"

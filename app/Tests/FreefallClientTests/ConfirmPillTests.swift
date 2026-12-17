@@ -85,6 +85,34 @@ import FreefallCore
         #expect(pill.contains(".keyboardShortcut(.cancelAction)"))
     }
 
+    /// A pill nobody answered says so: the brain pauses the task instead of
+    /// taking it for a no. It never approves.
+    @Test func aTimeOutIsToldApartFromANo() {
+        let (m, b) = model()
+        var expired: [Bool] = []
+        m.onConfirm = { [unowned m] id, ok in b.answers.append((id, ok)); expired.append(m.confirmExpired) }
+        m.advance(pointer: .zero, now: 100 + 9)
+        #expect(b.answers.isEmpty)
+        m.advance(pointer: .zero, now: 100 + 11)
+        m.requestConfirm(id: "c2", summary: "Press Send", countdown: 10)
+        m.answerConfirm(false)
+        m.requestConfirm(id: "c3", summary: "Press Send", countdown: 10)
+        m.showError("Reconnecting to your screen")  // closed by something else, not by the user
+        #expect(b.answers.map(\.1) == [false, false, false])
+        #expect(expired == [true, false, true])
+    }
+
+    @Test func theReplyCarriesATimeOutOnlyWhenThereWasOne() throws {
+        let json = { (r: ConfirmReply) in String(decoding: try JSONEncoder().encode(r), as: UTF8.self) }
+        #expect(try json(ConfirmReply(confirmID: "c1", approved: false, expired: true)).contains("\"expired\":true"))
+        #expect(try !json(ConfirmReply(confirmID: "c1", approved: false)).contains("expired"))
+    }
+
+    /// Three seconds was too short to notice the pill, read it and reach it.
+    @Test func theDefaultWaitIsTheBrainsMinute() {
+        #expect(SessionConfig().confirmCountdown == 60)
+    }
+
     // MARK: Freefall's own input
 
     @Test func theExecutorMarksTheTimeItActs() {

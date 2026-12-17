@@ -21,7 +21,7 @@ from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.utterance import clean_transcript, heard_speech, is_continue, is_stop
 from ..brain import BrainConfig, RunResult
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
@@ -377,6 +377,7 @@ class Session:
         # text), dropped when it is cleared, when the mode changes and after
         # HISTORY_TTL_S. In this session only; never in run logs.
         self._history = []  # (brain clock, mode, request, result, from_user)
+        self.paused = None  # (task id, lines it ran) of the user's task an unanswered approval stopped
         self.guide_history = []  # Guide mode: (question, what was said and shown), oldest first
         self.planning = None  # the Brain of the running task, for draw.event feedback
         self.draw_notes = []  # draw.event feedback that arrived between tasks (next task's hints)
@@ -847,7 +848,8 @@ class Session:
                         self.resolve(current, r)
             case "confirm.reply":
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
-                    self.resolve(d["confirm_id"], d["approved"] is True)
+                    # expired: the pill timed out, which is not a no
+                    self.resolve(d["confirm_id"], None if d.get("expired") is True else d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()
                 if d.get("scope") == "escape":
@@ -1106,6 +1108,13 @@ class Session:
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
+        ran = None
+        if user:
+            if key is None and self.paused and is_continue(text):
+                key, text = self.paused[0], self.tasks.get(self.paused[0]).title
+            if self.paused and key == self.paused[0]:
+                ran = self.paused[1]
+            self.paused = None
         self.validate_mode(mode or self.mode)
         routine = None
         if user and key is None and provider is None:
@@ -1139,6 +1148,13 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        if ran is not None:
+            hint = (
+                "This task was paused because an approval was not answered; the user now wants it to go on. "
+                "Look at the screenshot and continue from there. Lines already run: " + ("; ".join(ran) or "none")
+            )
+            b.hints.append(hint)
+            b.private_hints.append(hint)  # may quote typed text: never in the run log
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1285,6 +1301,14 @@ class Session:
                     candidate = b.recording.candidate(result.status)
             else:
                 message = failure_message(result)
+                verdict = getattr(b, "_verdict", None)
+                if (
+                    result.status == "stopped"
+                    and verdict
+                    and verdict.answer == "unanswered"
+                    and t.id in self.user_tasks
+                ):
+                    self.paused = (t.id, b.confirmed[-8:])
                 if result.status == "timeout" or timed_out(result.error or ""):
                     message = with_hint(message, slow_local_hint(self.cfg, self.platform))
                 self.tasks.note(failure_note(result, message), t.id)

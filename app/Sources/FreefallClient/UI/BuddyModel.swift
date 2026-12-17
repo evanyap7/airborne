@@ -108,6 +108,9 @@ public final class BuddyModel: ObservableObject {
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
+    /// Read inside `onConfirm`: the user did not answer, the time ran out or
+    /// something else took the pill away.
+    public private(set) var confirmExpired = false
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
@@ -148,6 +151,7 @@ public final class BuddyModel: ObservableObject {
             // on the reply. Leaving the waiting state answers no.
             confirm = nil
             cancelPreview()  // the previewed line will not run
+            confirmExpired = true
             onConfirm?(c.id, false)
         }
     }
@@ -192,12 +196,12 @@ public final class BuddyModel: ObservableObject {
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        Announcer.shared.announce("Freefall needs your approval to \(summary.lowercased())", high: true)
     }
 
     /// A "no" always counts. A "yes" counts only from the user: never in the
     /// first `approveSettle` seconds, never from input Freefall posted.
-    public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program) {
+    public func answerConfirm(_ approved: Bool, source: ConfirmSource = .program, expired: Bool = false) {
         guard let c = confirm else { return }
         if approved {
             if let why = Self.approvalRefusal(sinceShown: clock() - c.start, injected: injectedReason()) {
@@ -208,6 +212,7 @@ public final class BuddyModel: ObservableObject {
         }
         confirm = nil
         if !approved { cancelPreview() }  // declined or timed out: the previewed line will not run
+        confirmExpired = expired
         onConfirm?(c.id, approved)
         set(state: approved ? .working : .idle)
     }
@@ -386,7 +391,7 @@ public final class BuddyModel: ObservableObject {
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
-        if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
+        if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false, expired: true) }  // never a yes
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }

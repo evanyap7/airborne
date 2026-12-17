@@ -434,6 +434,7 @@ impl<T: Transport> Client<T> {
                     &ConfirmReply {
                         confirm_id: r.confirm_id.clone(),
                         approved,
+                        expired: None,
                     },
                 )?;
             }

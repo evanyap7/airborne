@@ -402,9 +402,12 @@ public struct DrawEvent: Codable, Equatable, Sendable {
 public struct ConfirmReply: Codable, Equatable, Sendable {
     public var confirm_id: String
     public var approved: Bool
-    public init(confirmID: String, approved: Bool) {
+    /// True when the pill closed without an answer: not a yes, not a no.
+    public var expired: Bool?
+    public init(confirmID: String, approved: Bool, expired: Bool = false) {
         self.confirm_id = confirmID
         self.approved = approved
+        self.expired = expired && !approved ? true : nil
     }
 }
 

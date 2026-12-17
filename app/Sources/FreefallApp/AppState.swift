@@ -177,15 +177,16 @@ final class AppState: ObservableObject {
     /// on). Off: Freefall asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
-    @Published var countdown: Int {
+    /// Seconds an approval waits for an answer (10 to 60).
+    @Published var approvalWait: Int {
         didSet {
-            let clamped = min(10, max(1, countdown))
-            if clamped != countdown {
-                countdown = clamped
+            let clamped = min(60, max(10, approvalWait))
+            if clamped != approvalWait {
+                approvalWait = clamped
                 return
             }
-            defaults.set(countdown, forKey: "countdown")
-            session?.confirmCountdown = Double(countdown)
+            defaults.set(approvalWait, forKey: "approvalWait")
+            session?.confirmCountdown = Double(approvalWait)
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
@@ -493,8 +494,7 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
-        countdown = min(10, max(1, storedCountdown))
+        approvalWait = min(60, max(10, d.object(forKey: "approvalWait") as? Int ?? 60))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
@@ -916,7 +916,7 @@ final class AppState: ObservableObject {
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
-        cfg.confirmCountdown = Double(countdown)
+        cfg.confirmCountdown = Double(approvalWait)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
         cfg.capture.includeOwnWindows = letModelSeeFreefall

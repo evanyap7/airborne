@@ -50,7 +50,7 @@ def test_an_unanswered_approval_is_not_a_no(monkeypatch):
         await until(ws, "confirm.request")
 
     assert stopped_with(monkeypatch, [DELETE], script) == (
-        "Task stopped: a key press needed your approval and nobody answered"
+        "Task stopped: a key press needed your approval and nobody answered. Say continue to pick it up again"
     )
 
 
