@@ -40,6 +40,7 @@ from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
+from ..open_links import SCHEME
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
@@ -1398,8 +1399,10 @@ class Session:
 
     async def run_instant(self, t, intent, decider=None):
         """The matched lines go through the same safety gate, mode checks and
-        client acknowledgements as a model's lines; no model is called."""
-        b = None
+        client acknowledgements as a model's lines; no model is called, unless
+        an `open` names nothing on this computer: the planner then looks at
+        the screen for it ("open the first result")."""
+        b = planner = None
         status = "stopped"
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
@@ -1416,7 +1419,11 @@ class Session:
                 await b.raw(lines)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
-            if failed or len(b.timings) < len(lines):
+            if (hint := self.opens_nothing(intent, failed)) and (planner := self.planner_for(decider)):
+                planner.hints.append(hint)
+                planner.private_hints.append(hint)  # it quotes the request: never in the run log
+                status = "planned"
+            elif failed or len(b.timings) < len(lines):
                 self.stopped.add(t.id)
                 why = (
                     failed[0].extra.get("error")
@@ -1456,10 +1463,38 @@ class Session:
         finally:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
+        if planner:
+            return await self.plan(planner, t)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+
+    def opens_nothing(self, intent, failed):
+        """What to tell the planner when the client could not open the app or
+        folder an instant `open` named, or None: a link, another command, or a
+        refusal (the gate, the target app) is not for the planner to get round."""
+        if intent.kind != "open" or not failed or SCHEME.match(intent.text):
+            return None
+        error = str(failed[0].extra.get("error") or "").split(":")[0]
+        if error not in ("open_not_found", "open_timeout", "open_failed"):
+            return None
+        why = self.INSTANT_ERRORS.get(error, "it did not open")
+        return (
+            f'open "{intent.text}" was tried first and failed: {why}. The request may mean something on the screen, '
+            "or an app under another name."
+        )
+
+    def planner_for(self, decider):
+        """The brain that plans a task, or None without a planner to ask."""
+        spec = self.cfg.provider
+        if scripted(spec) and not self.scripted_ok(self.mode):
+            return None
+        try:
+            self.require_key(spec)
+            return self.brain(None, decider, planning=True)
+        except (MissingKey, ValueError):
+            return None
 
     def _log_instant(self, kind, status, timings):
         # Omit arguments, client errors and the placeholder model timestamps from raw().

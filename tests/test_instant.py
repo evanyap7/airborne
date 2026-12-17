@@ -20,6 +20,7 @@ from freefall.safety.gate import SafetyGate
 from freefall.server import Hub
 from freefall.server.session import HEADER
 from brain_host import as_brain_host
+from test_background_recovery import planner
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 
@@ -514,16 +515,14 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
 @pytest.mark.parametrize(
     "request_text, expected_line, refusal, expected_err",
     [
-        ("open Nonexistent App", 'open "Nonexistent"', "open_not_found", "no app or folder"),
         ("open example.com", 'open "https://example.com"', "open_not_found", "no app or folder"),
-        # Public #923 with the lead's rule: an app name with a spoken full
-        # stop stays an app, and a host keeps its https link.
-        ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
+        # Public #923 with the lead's rule: a host with a spoken full stop
+        # keeps its https link.
         ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
         ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
     ],
 )
-def test_open_refusals_stay_instant_and_never_call_planner(
+def test_link_and_target_app_refusals_stay_instant_and_never_call_planner(
     monkeypatch, request_text, expected_line, refusal, expected_err
 ):
     as_brain_host(monkeypatch, "macos")
@@ -544,3 +543,59 @@ def test_open_refusals_stay_instant_and_never_call_planner(
 
     asyncio.run(run())
     assert net.calls == []
+
+
+def opened(monkeypatch, text, error, *, key=True, mode="background", lines=('done "opened it"',)):
+    """Ask for `text`; the client answers its `open` line with `error`. The
+    planner's prompts and what followed."""
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [list(lines)], seen)
+    if not key:
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+    events = []
+
+    async def run():
+        async with client(mode, decider="fake") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text=text)
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0], ok=not error, error=error)
+            async with asyncio.timeout(10):
+                while True:
+                    event = json.loads(await ws.recv())
+                    events.append((event["type"], event["data"]))
+                    if event["type"] == "computer.commands":
+                        for c in event["data"]["cmds"]:
+                            await ack(ws, c)
+                    if event["type"] == "task.updated" and event["data"]["state"] in ("done", "stopped", "failed"):
+                        break
+            await asyncio.wait_for(s.job, 3)
+            return events[-1][1], len(s.tasks.list())
+
+    last, tasks = asyncio.run(run())
+    return seen, events, last, tasks
+
+
+@pytest.mark.parametrize("error", ["open_not_found", "open_timeout", "open_failed"])
+@pytest.mark.parametrize("text", ["Open the first result", "Open the display settings", "Open Notes."])
+def test_a_name_that_opens_nothing_goes_to_the_planner(monkeypatch, text, error):
+    seen, events, last, tasks = opened(monkeypatch, text, error)
+    assert len(seen) == 1 and text in seen[0][1]
+    assert last["state"] == "done" and tasks == 1
+    assert not [d for kind, d in events if kind == "error"]
+
+
+def test_the_planner_is_told_what_was_already_tried(monkeypatch):
+    seen, *_ = opened(monkeypatch, "Open the first result", "open_not_found")
+    assert 'open "first result"' in seen[0][1] and "no app or folder by that name" in seen[0][1]
+
+
+def test_without_a_key_the_reason_is_still_said(monkeypatch):
+    seen, events, last, _ = opened(monkeypatch, "Open the first result", "open_not_found", key=False)
+    assert seen == [] and last["state"] == "stopped"
+    assert any(kind == "error" and "no app or folder" in d["message"] for kind, d in events)
+
+
+def test_an_open_that_worked_calls_no_planner(monkeypatch):
+    seen, _, last, _ = opened(monkeypatch, "Open Notes", None)
+    assert seen == [] and last["state"] == "done"
