@@ -1593,10 +1593,14 @@ SECRET = re.compile(
 
 
 def opens_a_form(el: dict) -> bool:
-    """Every risky name of `el` is one of OPENS_A_FORM, and no risky dialog is around it."""
-    dialog = element_dialog(el)
-    names = [n for n in element_names(el) if risky(n)]
-    return bool(names) and all(OPENS_A_FORM.fullmatch(n.strip()) for n in names) and not (dialog and risky(dialog))
+    """Every risky name of `el` is one of OPENS_A_FORM, and no risky dialog is
+    around it. Its tooltip may be a sentence with that name in it and nothing
+    else risky ("You're encouraged to log in")."""
+    dialog, tip = element_dialog(el), str(el.get("help") or "")
+    names = [n for n in element_names({**el, "help": ""}) if risky(n)]
+    if not names or (dialog and risky(dialog)) or risky(OPENS_A_FORM.sub(" ", tip)):
+        return False
+    return all(OPENS_A_FORM.fullmatch(n.strip()) for n in names)
 
 
 def makes_new(cmd: Command) -> bool:

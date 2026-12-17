@@ -251,6 +251,24 @@ def test_every_other_risky_name_asks_on_an_empty_page_too(monkeypatch, title):
     assert ran == [] and len(asked) == 1
 
 
+@pytest.mark.parametrize(
+    "tip, runs",
+    [
+        ("You're encouraged to log in; however, it's not mandatory. [ctrl-option-o]", True),  # Wikipedia
+        ("Log in and pay", False),
+        ("Sends your reply to everyone", False),
+        ("Log in with your saved password", False),
+    ],
+)
+def test_a_tooltip_that_only_says_what_the_button_says_does_not_ask(monkeypatch, tip, runs):
+    el = dict(LINK, title="Log in", help=tip)
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[el], blank=True)
+    assert (ran == ["click 10 12"], len(asked)) == (runs, 0 if runs else 1)
+    # A tooltip alone is not a button's name.
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[dict(LINK, title="Go", help=tip)], blank=True)
+    assert ran == [] and len(asked) == 1
+
+
 def test_reply_in_a_risky_dialog_asks(monkeypatch):
     el = dict(LINK, title="Reply", dialog="Send this to everyone?")
     ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[el], blank=True)
