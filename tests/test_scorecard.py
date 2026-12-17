@@ -79,3 +79,40 @@ def test_the_summary_counts_what_ended_without_a_reason(card):
     )
     assert "a                1/3  Task stopped: you said no to a click" in text
     assert "1 of 3 worked (33%)" in text and "1 ended without a reason" in text
+
+
+def answers(card, monkeypatch, tmp_path, logs=True):
+    """main() with its questions, waits and runs recorded instead of real."""
+    seen = []
+    monkeypatch.setattr(card, "DATA", tmp_path)
+    monkeypatch.setattr(card, "logging_on", lambda: logs)
+    monkeypatch.setattr("builtins.input", lambda _: seen.append("asked") or "y")
+    monkeypatch.setattr(card.time, "sleep", lambda s: seen.append(s))
+
+    async def run_one(task, log):
+        seen.append(task["id"])
+        log.write_text("{}\n")
+        base = dict(id=task["id"], state="done", seconds=1.0, why=None, approvals=0)
+        return dict(base, tokens_in=1, tokens_out=1, steps=1, failed_steps=0)
+
+    monkeypatch.setattr(card, "run_one", run_one)
+    return seen
+
+
+def test_there_is_time_to_bring_the_right_window_forward(card, monkeypatch, tmp_path):
+    # Return is pressed in the terminal, which would otherwise be the app acted on.
+    seen = answers(card, monkeypatch, tmp_path)
+    assert card.main(["--paid", "--only", "open-site", "--runs", "1", "--wait", "3"]) == 0
+    assert seen == ["asked", 1, 1, 1, "open-site", "asked"]
+
+
+def test_the_request_after_sleep_is_sent_at_once(card, monkeypatch, tmp_path):
+    seen = answers(card, monkeypatch, tmp_path)
+    assert card.main(["--paid", "--only", "after-sleep", "--runs", "1"]) == 0
+    assert seen == ["asked", "after-sleep", "asked"]
+
+
+def test_a_first_run_needs_the_log_setting_not_an_earlier_log(card, monkeypatch, tmp_path, capsys):
+    seen = answers(card, monkeypatch, tmp_path, logs=False)
+    assert card.main(["--paid", "--only", "open-site", "--runs", "1"]) == 1
+    assert seen == [] and "log_outcomes = true" in capsys.readouterr().err

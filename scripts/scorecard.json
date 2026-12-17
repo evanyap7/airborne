@@ -18,5 +18,5 @@
   {"id": "new-tab", "ask": "Open a new tab and go to wikipedia.org", "setup": "A browser is open.", "done": "Wikipedia is open in a new tab."},
   {"id": "question", "ask": "Can you hear me?", "setup": "Any screen.", "done": "It answered, and did nothing else."},
   {"id": "read-screen", "ask": "What is the title of this page?", "setup": "A web page is open.", "done": "It said the right title."},
-  {"id": "after-sleep", "ask": "Open the Notes app", "setup": "Put the display to sleep for a minute, wake it, then press Return here at once.", "done": "Notes is in front, with no second try."}
+  {"id": "after-sleep", "wait": 0, "ask": "Open the Notes app", "setup": "Put the display to sleep for a minute, wake it, then press Return here at once.", "done": "Notes is in front, with no second try."}
 ]

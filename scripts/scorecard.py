@@ -10,7 +10,7 @@ so nothing runs without --paid. Start the app first, with `log_outcomes = true`
 in ~/.config/freefall/config.toml: steps, approvals, times and tokens come
 from that log, and whether it worked comes from you. Results stay in
 ~/.freefall/scorecards. Requests are typed, not spoken: this measures acting,
-not hearing.
+not hearing. After Return you get --wait seconds to click the right window.
 """
 
 from __future__ import annotations
@@ -102,6 +102,20 @@ async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S) ->
     return dict(id=task["id"], state=state, seconds=round(seconds, 2), **{**got, "why": got["why"] or why})
 
 
+def logging_on() -> bool:
+    from freefall.config import load_config
+
+    return load_config().log_outcomes
+
+
+def countdown(seconds: int) -> None:
+    """Time to click the window the request is about: Return left the terminal in front."""
+    for left in range(seconds, 0, -1):
+        print(f"\rClick the window it should work in: {left} ", end="", flush=True)
+        time.sleep(1)
+    print("\r" + " " * 45 + "\r", end="", flush=True)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true", help="print the tasks and run nothing")
@@ -109,6 +123,7 @@ def main(argv=None) -> int:
     ap.add_argument("--paid", action="store_true", help="yes, call the model I chose in the app")
     ap.add_argument("--only", nargs="+", metavar="ID")
     ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--wait", type=int, default=5, help="seconds to bring the right window forward (default 5)")
     ap.add_argument("--label", default=time.strftime("%Y%m%d-%H%M"))
     args = ap.parse_args(argv)
     tasks = [t for t in json.loads(TASKS.read_text()) if not args.only or t["id"] in args.only]
@@ -122,8 +137,8 @@ def main(argv=None) -> int:
             print(f"\n{len(tasks) * args.runs} runs would call your model. Add --paid to start.")
         return 0
     log = DATA / "outcomes.jsonl"
-    if not log.exists():
-        print("No outcome log yet: set log_outcomes = true, restart the app and ask it one thing.", file=sys.stderr)
+    if not logging_on():
+        print("Set log_outcomes = true in ~/.config/freefall/config.toml and restart the app.", file=sys.stderr)
         return 1
     out = DATA / "scorecards" / f"{args.label}.json"
     out.parent.mkdir(mode=0o700, exist_ok=True)
@@ -131,10 +146,14 @@ def main(argv=None) -> int:
     for t in tasks:
         for n in range(args.runs):
             input(f"\n{t['id']} {n + 1}/{args.runs}. {t['setup']} Press Return when ready. ")
+            countdown(t.get("wait", args.wait))
             try:
                 run = asyncio.run(run_one(t, log))
             except OSError:
                 print("The app is not running.", file=sys.stderr)
+                return 1
+            if not log.exists():
+                print("The app is not writing its log. Restart it, then start again.", file=sys.stderr)
                 return 1
             print(f"{run['state']} in {run['seconds']} s. {run['why'] or ''}")
             run["worked"] = input(f"Expected: {t['done']} Did it? [y/N] ").strip().lower() in ("y", "yes")
