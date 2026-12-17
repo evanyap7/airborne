@@ -57,6 +57,15 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _not_my_own_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settings in this person's home folder must not change a test, nor
+    let one write to their logs (`log_outcomes`)."""
+    from freefall import config
+
+    monkeypatch.setattr(config, "CONFIG_PATHS", [p for p in config.CONFIG_PATHS if p == config.CWD_CONFIG])
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if sys.platform != "win32":
         return
