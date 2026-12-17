@@ -8,6 +8,7 @@ import sys
 import time
 import unicodedata
 import uuid
+from pathlib import Path
 from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
@@ -397,8 +398,18 @@ class Session:
             from ..telemetry import Telemetry
 
             self.telemetry = Telemetry(cfg.runs_dir, self.clock, session_id=self.id)
+        self.outcomes = None
+        if getattr(cfg, "log_outcomes", False):
+            from ..telemetry import OutcomeLog
+
+            self.outcomes = OutcomeLog(Path(cfg.data_dir) / "outcomes.jsonl", self.id)
 
     async def emit(self, kind, **data):
+        if self.outcomes is not None:
+            if kind == "error":
+                self.outcomes.stopped(data["code"], data["message"])
+            elif kind == "task.updated":
+                self.outcomes.write(task=data["state"], id=data["task_id"])
         if self.ws is not None:
             await self.ws.send(
                 json.dumps(

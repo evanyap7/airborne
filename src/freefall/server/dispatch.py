@@ -232,7 +232,11 @@ class WireGate(SafetyGate):
             risk=v.risk,
             reason=v.reason,
         )
-        return await super().finalize(cmd, v)
+        asked = v.action == "confirm"
+        v = await super().finalize(cmd, v)
+        if s.outcomes is not None:
+            s.outcomes.write(step=cmd.verb, gate=v.action, asked=asked or None, answer=v.answer or None)
+        return v
 
 
 class DryRunOnly(ValueError):
@@ -304,6 +308,13 @@ class WireSink(Executor):
         self.releasing = lambda: False
 
     async def execute(self, cmd, frame):
+        began = time.monotonic()
+        res = await self._execute(cmd, frame)
+        if (outcomes := getattr(self.s, "outcomes", None)) is not None:
+            outcomes.ran(cmd.verb, res.error, time.monotonic() - began)
+        return res
+
+    async def _execute(self, cmd, frame):
         s = self.s
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
@@ -518,6 +529,12 @@ class SessionBrain(Brain):
             self.executor.releasing = lambda: self._releasing
         if isinstance(self.gate, WireGate):
             self.gate.client_focus = self.client_focus
+
+    def _log(self, type_, **fields):
+        Brain._log(self, type_, **fields)
+        outcomes = getattr(self.executor.s, "outcomes", None)
+        if type_ == "turn_done" and outcomes is not None:
+            outcomes.write(turn=fields["turn"], tokens_in=fields["input_tokens"], tokens_out=fields["output_tokens"])
 
     async def _run(self, task):
         # A scripted planner has one script, for the screen: nothing to ask it.

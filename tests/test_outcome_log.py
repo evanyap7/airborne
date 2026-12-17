@@ -1,0 +1,97 @@
+"""The outcome log: which step, what happened, why. Never what was typed, asked or read on screen."""
+
+import asyncio
+import json
+import stat
+
+from brain_host import as_brain_host
+from freefall.config import Config
+from freefall.telemetry import OutcomeLog
+from test_background_recovery import planner, refuse
+from test_server import ack, client, send, until
+
+
+def rows(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def run(monkeypatch, tmp_path, turns, script, on=True):
+    as_brain_host(monkeypatch, "macos")
+    planner(monkeypatch, turns, [])
+    path = tmp_path / "outcomes.jsonl"
+
+    async def main():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            if on:
+                s.outcomes = OutcomeLog(path, s.id)
+            await send(ws, "input.text.append", text="write my secret plan")
+            await script(ws)
+
+    asyncio.run(main())
+    return path
+
+
+def test_each_step_and_the_end_of_the_task_are_recorded_without_any_text(monkeypatch, tmp_path):
+    async def script(ws):
+        await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+        await refuse(ws, (await until(ws, "computer.commands"))["cmds"][0], "target_changed: Secret Window")
+        await until(ws, "task.updated", state="stopped")
+        await until(ws, "computer.label.updated", label="Listening")
+
+    path = run(monkeypatch, tmp_path, [["click 10 10", 'type "hunter2"']], script)
+    got = rows(path)
+    steps = [(r["step"], r["gate"]) for r in got if "gate" in r]
+    ran = [(r["ran"], r["ok"], r.get("error")) for r in got if "ran" in r]
+    assert steps == [("click", "allow"), ("type", "allow")]
+    assert ran == [("click", True, None), ("type", False, "target_changed")]
+    assert all(r["ms"] >= 0 for r in got if "ran" in r)
+    assert got[-1]["task"] == "stopped" or got[-1]["error"] == "stopped"
+    assert any(r.get("why", "").startswith("Task stopped: ") for r in got)
+    text = path.read_text()
+    assert not any(secret in text for secret in ("hunter2", "secret", "Secret"))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_each_turn_records_its_tokens_only(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from freefall.server.dispatch import SessionBrain
+
+    log = OutcomeLog(tmp_path / "o.jsonl", "s")
+    brain = SimpleNamespace(telemetry=None, executor=SimpleNamespace(s=SimpleNamespace(outcomes=log)))
+    SessionBrain._log(brain, "turn_done", turn=2, text="click 1 1", input_tokens=900, output_tokens=None)
+    SessionBrain._log(brain, "rejected", raw="secret")
+    (row,) = rows(tmp_path / "o.jsonl")
+    assert (row["turn"], row["tokens_in"]) == (2, 900) and "text" not in row and "tokens_out" not in row
+
+
+def test_an_approval_nobody_gave_says_so(monkeypatch, tmp_path):
+    async def script(ws):
+        q = await until(ws, "confirm.request")
+        await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
+        await until(ws, "computer.label.updated", label="Listening")
+
+    path = run(monkeypatch, tmp_path, [["press cmd+delete"]], script)
+    assert [(r["step"], r["gate"], r["answer"]) for r in rows(path) if "gate" in r] == [("press", "deny", "declined")]
+
+
+def test_quoted_words_never_reach_the_log(tmp_path):
+    log = OutcomeLog(tmp_path / "o.jsonl", "s")
+    log.stopped("stopped", 'move 1 1 inside type "a \\"b\\" c" failed on “Inbox” then "cut')
+    assert rows(tmp_path / "o.jsonl")[0]["why"] == 'move 1 1 inside type "..." failed on "..." then "..."'
+
+
+def test_an_old_log_is_set_aside_before_it_grows_without_end(tmp_path):
+    path = tmp_path / "o.jsonl"
+    path.write_text("x" * (OutcomeLog.MAX_BYTES + 1))
+    OutcomeLog(path, "s").write(task="done")
+    assert len(rows(path)) == 1 and (tmp_path / "o.jsonl.old").exists()
+
+
+def test_it_is_off_unless_the_user_turns_it_on(monkeypatch, tmp_path):
+    from freefall.server.session import Session
+
+    assert Config().log_outcomes is False
+    assert Session(Config(data_dir=str(tmp_path))).outcomes is None
+    assert Session(Config(data_dir=str(tmp_path), log_outcomes=True)).outcomes.path == tmp_path / "outcomes.jsonl"

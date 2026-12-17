@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from codecs import BOM_UTF8
@@ -46,6 +47,42 @@ class Telemetry:
         if self._fh:
             self._fh.close()
             self._fh = None
+
+
+QUOTED = re.compile(r'"(?:\\.|[^"\\])*(?:"|$)|“[^”]*(?:”|$)')
+
+
+class OutcomeLog:
+    """What each step did and why a task ended, one JSON line each, so "it did
+    nothing" can be looked up later. Unlike `Telemetry` it holds no request,
+    typed text, reply or on-screen name: verbs, results, error codes, times."""
+
+    MAX_BYTES = 2_000_000
+
+    def __init__(self, path: str | Path, session: str):
+        self.path, self.session = Path(path), session
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.path.exists() and self.path.stat().st_size > self.MAX_BYTES:
+            self.path.replace(self.path.with_name(self.path.name + ".old"))
+
+    def write(self, **fields: Any) -> None:
+        row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": self.session, **fields}
+        try:
+            fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({k: v for k, v in row.items() if v is not None}) + "\n")
+        except OSError:
+            pass  # a full disk must not stop the task it describes
+
+    def ran(self, verb: str, error: str | None, seconds: float) -> None:
+        code = (error or "").split(":")[0].strip()
+        if error and not re.fullmatch(r"[a-z][a-z_ ]{0,39}", code):
+            code = "other"
+        self.write(ran=verb, ok=not error, error=code or None, ms=round(seconds * 1000))
+
+    def stopped(self, code: str, message: str) -> None:
+        """Only the stop's own sentence is kept, without what it quotes."""
+        self.write(error=code, why=QUOTED.sub('"..."', message) if code == "stopped" else None)
 
 
 class RunRecordError(ValueError):
