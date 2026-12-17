@@ -26,6 +26,24 @@ public enum Displays {
 
     public static func containing(_ p: CGPoint) -> DisplayGeometry? { all().first { $0.contains(p.x, p.y) } }
 
+    /// The display holding most of a window (Quartz points), nil when it is on none.
+    static func holding(_ w: (x: Double, y: Double, w: Double, h: Double), among displays: [DisplayGeometry]) -> UInt32? {
+        let r = CGRect(x: w.x, y: w.y, width: w.w, height: w.h)
+        let shares = displays.map { d -> (UInt32, Double) in
+            let part = r.intersection(CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt))
+            return (d.id, part.isNull ? 0 : part.width * part.height)
+        }
+        return shares.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0
+    }
+
+    /// The display the frontmost app's front window is on. Nil without one
+    /// (the desktop, or Freefall itself in front).
+    static func front() -> UInt32? {
+        guard let pid = Apps.frontmost?.processIdentifier, pid != getpid(),
+              let w = ScreenCapturer.windowBounds(pid: pid).first(where: { $0.w >= 100 && $0.h >= 100 }) else { return nil }
+        return holding(w, among: all())
+    }
+
     /// Mapping for a frame of the given display, with the default long-edge cap.
     public static func mapping(for d: DisplayGeometry, maxEdge: Int = 1280) -> Mapping {
         let (w, h) = Mapping.frameSize(widthPt: d.widthPt, heightPt: d.heightPt, scale: d.scale, maxEdge: maxEdge)

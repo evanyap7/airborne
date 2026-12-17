@@ -181,6 +181,11 @@ public final class ClientSession {
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var seenCmds = SeenCommands()  // each cmd_id runs once per session
     var readingFocus = false
+    /// Replaceable in tests: Accessibility access, and the focus read.
+    var axTrusted: () -> Bool = { AXPermission.trusted }
+    var readFocus: (NSRunningApplication?) -> (role: String, title: String, context: String)? = { AXSearch.focus(of: $0) }
+    /// No task is under way: the picture may follow the front window.
+    var atRest = true
     var stateTimer: Timer?
     /// The brain answered session.created and, for the brain the app
     /// started, proved it holds the owner token. Until then nothing leaves
@@ -700,13 +705,13 @@ public final class ClientSession {
         let pid = target == nil ? point.flatMap { executor.targetPID(at: $0) } : AXSearch.app(target: target, bound: bound)?.processIdentifier
         let drive = config.mode == .drive
         axWork.async { [weak self] in
-            var found: [AXElementInfo] = []
+            var found: [AXElementInfo] = [], blank: Bool?
             if let mapping, let point, let pid, !drive || AXNode.systemWide.element(at: point)?.pid == pid {
-                found = AXSearch.clickPath(pid: pid, at: point, mapping: mapping)
+                (found, blank) = AXSearch.clickPath(pid: pid, at: point, mapping: mapping)
             }
             DispatchQueue.main.async {
                 self?.send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: found,
-                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, at: [x, y]))
+                                                          frame: mapping.map { [$0.shotW, $0.shotH] }, at: [x, y], blank: blank))
             }
         }
     }
@@ -885,6 +890,7 @@ public final class ClientSession {
         let front = Apps.frontmost
         let p = Displays.pointer
         guard !busy || force else { return }
+        if !force { followFrontWindow() }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.isPrivate, targetPID: targetPID)
@@ -895,12 +901,12 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
-        if AXPermission.trusted, !readingFocus {
+        if axTrusted(), !readingFocus {
             readingFocus = true
             let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
-            let after = lastRanCmd
+            let after = lastRanCmd, read = readFocus
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                let f = AXSearch.focus(of: app)
+                let f = read(app)
                 DispatchQueue.main.async {
                     self?.lastFocus = f
                     self?.lastFocusAfter = after
@@ -934,6 +940,44 @@ public final class ClientSession {
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
     }
 
+    /// The brain trusts no focus report that comes under 1.2 s after a click
+    /// or key: the app may not have moved the focus yet. The timer's report is
+    /// nearly always earlier, and is never repeated because nothing changes
+    /// after it, so typing into the field just clicked asked every time. Read
+    /// the focus once more when the brain will believe it, and send it. The
+    /// brain waits 2.5 s.
+    static let focusSettles = 1.35
+
+    func reportSettledFocus(after cmd: String) {
+        guard axTrusted() else { return }
+        later(Self.focusSettles) { [weak self] in
+            guard let self, self.lastRanCmd == cmd, self.inFlight == nil, self.mayTalk else { return }
+            let app = AXSearch.app(target: self.config.targetApp, bound: self.capturer?.bound), read = self.readFocus
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let f = read(app)
+                DispatchQueue.main.async {
+                    guard let self, self.lastRanCmd == cmd else { return }
+                    self.lastFocus = f
+                    self.lastFocusAfter = cmd
+                    self.lastState = nil  // send it though nothing changed
+                    self.publishState(force: true)
+                }
+            }
+        }
+    }
+
+    /// Replaceable in tests: the front window's display, and the move there.
+    var frontDisplay: () -> UInt32? = { Displays.front() }
+    lazy var followDisplay: (UInt32) -> Void = { [weak self] in self?.capturer?.follow($0) }
+
+    /// Whole screen: show the display the front window is on. Only between
+    /// tasks, or when a task just opened something: the screen a task works on
+    /// stays put while the user does something else on another one.
+    func followFrontWindow(opened: Bool = false) {
+        guard !config.isPrivate, config.captureMode == .screen, opened || (atRest && !inputUnfinished) else { return }
+        if let d = frontDisplay() { followDisplay(d) }
+    }
+
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
@@ -953,6 +997,7 @@ public final class ClientSession {
                 // The first response can take seconds. A confirmation
                 // is waiting for the user to click or type.
                 planning = l.label == "Thinking" || l.label == "Working"
+                atRest = l.label == "Listening" || l.label == "Paused"
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
                     halt(nack: nil)
@@ -1385,6 +1430,8 @@ public final class ClientSession {
             if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
         }
         events.commandDone(cmd, out)
+        if out.ok, out.via == "workspace" { followFrontWindow(opened: true) }
+        reportSettledFocus(after: cmd.cmd_id)
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }
         }

@@ -166,7 +166,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // Whole display: only in screen mode, never in Private mode.
             guard options.mode == .screen else { throw Self.stoppedError }
             filter = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me)
-            followDrawLayer(scDisplay)
+            followDrawLayer()
         case .refuse:
             throw Self.stoppedError  // handled above; never capture on refuse
         }
@@ -297,6 +297,25 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// The same for the whole screen: its display filter on `dest`. Replaceable in tests.
+    lazy var retargetScreen: (UInt32, @escaping (DisplayMove?) -> Void) -> Void = { [weak self] dest, done in
+        guard let self, let s = self.stream else { return done(nil) }
+        let includeOwn = self.options.includeOwnWindows
+        Task {
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+                  let d = content.displays.first(where: { $0.displayID == dest }) else { return done(nil) }
+            let full = Displays.geometry(for: dest)
+            let filter = ScreenCapturer.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid())
+            do {
+                try await s.updateContentFilter(filter)
+                try await s.updateConfiguration(self.configuration(for: full, full: full))
+            } catch {
+                return done(nil)
+            }
+            done(DisplayMove(full: full, area: full, filter: filter))
+        }
+    }
+
     /// The shared app's windows all moved to another display: the stream's
     /// filter stays on the display capture started on, so frames there show
     /// no window and the view stalls. Move the filter to the new display.
@@ -314,7 +333,34 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         movingTo = dest
         regionPending = true
         filterGeneration &+= 1
-        retarget(dest, id) { [weak self] move in
+        retarget(dest, id, switched(to: dest))
+        return true
+    }
+
+    /// Whole screen: show display `dest` from now on (the front window is
+    /// there). Never in Private mode. Frames are dropped until the switch is
+    /// live, as for a shared app's move, and a failed one is tried again.
+    func follow(_ dest: UInt32) {
+        queue.async { [self] in
+            guard options.mode == .screen, bound == nil, !stopped, !regionPending else { return }
+            guard dest != (movingTo ?? fullDisplay.id) || movingTo != nil else { return }
+            moveScreen(to: dest)
+        }
+    }
+
+    /// Runs on the capture queue.
+    func moveScreen(to dest: UInt32) {
+        if movingTo != dest { onLog?("capture display \(fullDisplay.id) -> \(dest): the front window is there") }
+        movingTo = dest
+        lastRegionCheck = clock.now()
+        regionPending = true
+        filterGeneration &+= 1
+        retargetScreen(dest, switched(to: dest))
+    }
+
+    /// Takes a finished move over on the capture queue, or leaves it to be tried again.
+    func switched(to dest: UInt32) -> (DisplayMove?) -> Void {
+        { [weak self] move in
             guard let self else { return }
             let applied = mach_absolute_time()
             self.queue.async {
@@ -322,7 +368,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard let move, !self.stopped, self.movingTo == dest else {
                     if move == nil, self.moveFailReported != dest {
                         self.moveFailReported = dest
-                        self.onError?("capture could not follow the shared app to another display; retrying, reconnect if it stays blank")
+                        let what = self.bound == nil ? "the front window" : "the shared app"
+                        self.onError?("capture could not follow \(what) to another display; retrying, reconnect if it stays blank")
                     }
                     return
                 }
@@ -337,12 +384,15 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.onLog?("capture region \(Self.describe(move.area)) on display \(move.full.id)")
             }
         }
-        return true
     }
 
     /// Follow the target app's windows (moved to another display, moved,
     /// resized, a dialog opened). Runs on the capture queue at most once a second.
     func refreshRegionIfDue() {
+        if bound == nil, let dest = movingTo, !regionPending, clock.now() - lastRegionCheck >= 1 {
+            moveScreen(to: dest)  // the last try failed
+            return
+        }
         guard let id = bound, !regionPending, clock.now() - lastRegionCheck >= 1 else { return }
         lastRegionCheck = clock.now()
         if followDisplay(id) { return }
@@ -434,7 +484,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The drawing panels were rebuilt or the user hid or showed them to the
     /// model: rebuild the filter of a running full-display capture.
-    func followDrawLayer(_ d: SCDisplay) {
+    func followDrawLayer() {
         guard drawObserver == nil else { return }
         let includeOwn = options.includeOwnWindows
         drawObserver = NotificationCenter.default.addObserver(forName: DrawOverlayController.windowsChanged, object: nil,
@@ -443,10 +493,20 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             Task {
                 guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 else { return }
-                let me = ProcessInfo.processInfo.processIdentifier
-                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: me)
+                // The display on show now; a switch under way builds its own filter.
+                let (shown, generation) = await withCheckedContinuation { c in
+                    self.queue.async { c.resume(returning: (self.movingTo == nil ? self.fullDisplay.id : nil, self.filterGeneration)) }
+                }
+                guard let d = content.displays.first(where: { $0.displayID == shown }) else { return }
+                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid())
                 try? await s.updateContentFilter(filter)
-                self.queue.async { self.snapshotFilter = filter }  // quiet-stream snapshots see the same windows
+                self.queue.async {
+                    if self.filterGeneration == generation {
+                        self.snapshotFilter = filter  // quiet-stream snapshots see the same windows
+                    } else if self.bound == nil, !self.regionPending {
+                        self.moveScreen(to: self.movingTo ?? self.fullDisplay.id)  // it moved meanwhile: set the filter again
+                    }
+                }
             }
         }
     }

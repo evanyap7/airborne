@@ -576,7 +576,7 @@ def opened(monkeypatch, text, error, *, key=True, mode="background", lines=('don
     return seen, events, last, tasks
 
 
-@pytest.mark.parametrize("error", ["open_not_found", "open_timeout", "open_failed"])
+@pytest.mark.parametrize("error", ["open_not_found", "open_timeout", "open_failed", "open_behind"])
 @pytest.mark.parametrize("text", ["Open the first result", "Open the display settings", "Open Notes."])
 def test_a_name_that_opens_nothing_goes_to_the_planner(monkeypatch, text, error):
     seen, events, last, tasks = opened(monkeypatch, text, error)
@@ -588,6 +588,11 @@ def test_a_name_that_opens_nothing_goes_to_the_planner(monkeypatch, text, error)
 def test_the_planner_is_told_what_was_already_tried(monkeypatch):
     seen, *_ = opened(monkeypatch, "Open the first result", "open_not_found")
     assert 'open "first result"' in seen[0][1] and "no app or folder by that name" in seen[0][1]
+
+
+def test_the_planner_is_told_an_app_opened_but_is_hidden(monkeypatch):
+    seen, *_ = opened(monkeypatch, "Open Notes", "open_behind")
+    assert "another window is in front of it" in seen[0][1] and "another name" not in seen[0][1]
 
 
 def test_without_a_key_the_reason_is_still_said(monkeypatch):

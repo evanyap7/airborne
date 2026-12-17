@@ -307,13 +307,18 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var frame: [Int]?
     /// The point [x, y] the query asked about, when it had one.
     public var at: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, at: [Int]? = nil) {
+    /// Only for a point on a "Reply" or "Log in": the window around it has no
+    /// password field and no text written in a field. Nil: not known.
+    public var blank: Bool?
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil, at: [Int]? = nil,
+                blank: Bool? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
         self.at = at
+        self.blank = blank
     }
 }
 

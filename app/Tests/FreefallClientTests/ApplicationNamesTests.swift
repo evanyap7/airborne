@@ -92,6 +92,7 @@ import Testing
         ex.resolveOpen = { ApplicationNames.installed($0, directories: [dir.path]) }
         var opened: [OpenTarget] = []
         ex.performOpen = { target, _ in opened.append(target); return nil }
+        ex.broughtForward = { _ in true }
         ex.runningPID = { _ in nil }
         return (ex, { opened })
     }
@@ -156,6 +157,7 @@ import Testing
             ex.resolveOpen = { ApplicationNames.installed($0, directories: [dir.path]) }
             var opened: [OpenTarget] = []
             ex.performOpen = { target, _ in opened.append(target); return nil }
+            ex.broughtForward = { _ in true }
             ex.runningPID = { _ in nil }
             #expect(ex.open("Autre").ok)
             #expect(ex.targetApp == nil)

@@ -423,12 +423,14 @@ RECOVERY_HINTS = {
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
     "open_not_found": "no app or folder has that name on this computer. Use the exact app name, or do the job "
     "in an app that is already open.",
+    "open_behind": "it opened, but another window is still in front of it. Bring it forward from what the "
+    "screenshot shows, such as its icon in the Dock.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
-    "background_focus": "focusing that element would bring its app to the front, which Background mode never "
-    "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
+    "background_focus": "focusing that element would bring its app to the front, which Background mode does "
+    "only to open one. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
     "no_frame_mapping": "the picture you aimed at was no longer current. Look at the new screenshot and aim again.",
     "open_invalid_url": "that address is not valid. Check it, and write a space as %20.",
@@ -462,9 +464,10 @@ REFUSED_BECAUSE = {
     "off_target_window": "another window covered that spot",
     "off_target_element": "that element is not in the app being used",
     "element_disabled": "that element is disabled",
-    "background_focus": "it would bring an app to the front, which Background mode never does",
+    "background_focus": "it would bring an app to the front, which Background mode does only to open one",
     "open_not_found": "no app or folder has that name",
     "open_failed": "the app or folder did not open",
+    "open_behind": "the app opened behind another window",
     "open_timeout": "the app took too long to open",
     "open_invalid_url": "the link is not valid",
     "open_scheme_refused": "only web and mail links can be opened",

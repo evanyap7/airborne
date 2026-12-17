@@ -32,6 +32,7 @@ import Testing
         let ex = Executor(mode: .background, poster: RecordingPoster())
         ex.resolveOpen = { _ in .app(path: "/tmp/FixtureApp.app") }
         ex.performOpen = { _, _ in nil }
+        ex.broughtForward = { _ in true }
         ex.runningPID = { _ in 42 }
         _ = ex.execute(.open(target: "FixtureApp"), mapping: nil)  // route plain type to the stub pid
         ex.axTypeSettleTimeout = 0

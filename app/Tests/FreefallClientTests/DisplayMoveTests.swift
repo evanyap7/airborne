@@ -143,4 +143,70 @@ import Testing
         #expect(moved([(-200, 20, 300, 40)]) == nil)  // straddling the original display
         #expect(moved([(1000, 1000, 40, 30)]) == nil)  // off every display
     }
+
+    // MARK: The whole screen
+
+    func screen() -> (ScreenCapturer, Box) {
+        let box = Box()
+        var options = CaptureOptions()
+        options.mode = .screen
+        let c = ScreenCapturer(options: options, clock: SessionClock()) { box.frames.append($0) }
+        c.display = Self.first
+        c.fullDisplay = Self.first
+        c.secureFields = { _ in .mask([]) }
+        c.onError = { box.errors.append($0) }
+        c.retargetScreen = { dest, done in
+            box.requests.append(dest)
+            box.pending = done
+        }
+        return (c, box)
+    }
+
+    @Test func theWholeScreenPictureMovesToTheDisplayAskedFor() throws {
+        let (c, box) = screen()
+        try frame(c)
+        #expect(box.frames.map(\.display.id) == [1])
+        c.follow(1)
+        drain(c)
+        #expect(box.requests.isEmpty)  // already there
+        c.follow(2)
+        drain(c)
+        c.follow(2)
+        drain(c)
+        #expect(box.requests == [2])  // asked once
+        try frame(c)
+        #expect(box.frames.count == 1)  // nothing goes out while it switches
+        try answer(box, ScreenCapturer.DisplayMove(full: Self.second, area: Self.second, filter: nil))
+        drain(c)
+        try frame(c)
+        #expect(box.frames.map(\.display.id) == [1, 2] && box.errors.isEmpty)
+    }
+
+    @Test func aFailedScreenMoveIsTriedAgainAndCanTurnBack() throws {
+        let (c, box) = screen()
+        c.follow(2)
+        drain(c)
+        try answer(box, nil)
+        drain(c)
+        try frame(c)
+        #expect(box.requests == [2, 2] && box.frames.isEmpty && box.errors.count == 1)
+        try answer(box, nil)
+        drain(c)
+        // The window went back: the stream is pointed at the first display again.
+        c.follow(1)
+        drain(c)
+        #expect(box.requests == [2, 2, 1])
+        try answer(box, ScreenCapturer.DisplayMove(full: Self.first, area: Self.first, filter: nil))
+        drain(c)
+        try frame(c)
+        #expect(box.frames.map(\.display.id) == [1])
+    }
+
+    @Test func aSharedAppsPictureNeverFollowsAnotherApp() throws {
+        let (c, box) = try capturer()
+        c.retargetScreen = { _, _ in Issue.record("moved a shared app's picture") }
+        c.follow(2)
+        drain(c)
+        #expect(box.requests.isEmpty && c.movingTo == nil)
+    }
 }

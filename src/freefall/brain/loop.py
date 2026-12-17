@@ -2226,8 +2226,8 @@ class Brain:
     def _app_check(self) -> str | None:
         """After `open "X"`: why the screen does not show X in front, or None.
         Unknown (no report, dry run) is None: step_done still judges the frame.
-        Only where `open` activates the app (Drive). Background opens it
-        without bringing it forward, so another app in front is normal there."""
+        Only in Drive. In Background the client itself reports an app that
+        stayed behind (`open_behind`), and the user may go to another app."""
         if self._opened is None or self.cfg.dry_run or self.cfg.background:
             return None
         front = self.frontmost_app()

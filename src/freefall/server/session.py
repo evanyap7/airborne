@@ -1370,6 +1370,7 @@ class Session:
         "open_scheme_refused": "only HTTP, HTTPS and mailto drafts are supported",
         "open_invalid_url": "check the link or mail address",
         "open_not_found": "no app or folder by that name",
+        "open_behind": "it opened, but another window is in front of it",
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
         "mode_unavailable": "that mode is not available",
@@ -1477,13 +1478,13 @@ class Session:
         if intent.kind != "open" or not failed or SCHEME.match(intent.text):
             return None
         error = str(failed[0].extra.get("error") or "").split(":")[0]
-        if error not in ("open_not_found", "open_timeout", "open_failed"):
+        if error not in ("open_not_found", "open_timeout", "open_failed", "open_behind"):
             return None
         why = self.INSTANT_ERRORS.get(error, "it did not open")
-        return (
-            f'open "{intent.text}" was tried first and failed: {why}. The request may mean something on the screen, '
-            "or an app under another name."
-        )
+        tried = f'open "{intent.text}" was tried first and failed: {why}.'
+        if error == "open_behind":
+            return f"{tried} Bring it to the front."
+        return f"{tried} The request may mean something on the screen, or an app under another name."
 
     def planner_for(self, decider):
         """The brain that plans a task, or None without a planner to ask."""

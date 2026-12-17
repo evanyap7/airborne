@@ -112,12 +112,13 @@ public enum AXSearch {
 
     /// What a click at `p` acts on in this app (`ElementContext.clickPath`),
     /// found with the hit test the click itself uses. Names only: no value
-    /// but a static text's, which is its name on screen.
-    static func clickPath(pid: pid_t, at p: CGPoint, mapping m: Mapping) -> [AXElementInfo] {
+    /// but a static text's, which is its name on screen. `blank`: for a
+    /// "Reply" or "Log in", whether anything is written around it.
+    static func clickPath(pid: pid_t, at p: CGPoint, mapping m: Mapping) -> (elements: [AXElementInfo], blank: Bool?) {
         let app = AXNode.application(pid: pid)
         AXUIElementSetMessagingTimeout(app.element, 0.5)
-        guard let hit = app.elementOrDeepest(at: p) else { return [] }
-        return ElementContext.clickPath(from: hit).map { n in
+        guard let hit = app.elementOrDeepest(at: p) else { return ([], nil) }
+        let found = ElementContext.clickPath(from: hit).map { n in
             let f = n.frame ?? CGRect(origin: p, size: .zero)
             let p0 = m.toShot(f.minX, f.minY) ?? (x: 0, y: 0), p1 = m.toShot(f.maxX, f.maxY) ?? p0
             let title = n.title.isEmpty && n.role == "AXStaticText" ? n.value ?? "" : n.title
@@ -129,6 +130,8 @@ public enum AXSearch {
                                  help: String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit)).nilIfEmpty,
                                  dialog: ElementContext.inheritedDialogText(n).nilIfEmpty)
         }
+        let opens = found.contains { e in [e.title, e.label, e.help].contains { WrittenCheck.opensAForm($0 ?? "") } }
+        return (found, opens ? WrittenCheck.nothingWritten(around: hit) : nil)
     }
 
     /// The app's open menus, popovers, sheets and dialogs, found cheaply

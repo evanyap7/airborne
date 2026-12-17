@@ -23,6 +23,7 @@ import Testing
             opens.calls.append((t, activate))
             return nil
         }
+        e.broughtForward = { _ in true }
         return e
     }
 
@@ -44,13 +45,13 @@ import Testing
         }
     }
 
-    @Test func backgroundLinksRouteToTheHandlerWithoutActivatingIt() {
+    @Test func backgroundLinksRouteToTheHandlerAndShowIt() {
         let opens = Opens()
         let e = executor(.background, opens: opens)
         e.defaultHandler = { _ in URL(fileURLWithPath: "/Applications/Browser.app") }
         e.runningPID = { $0 == "/Applications/Browser.app" ? 4242 : nil }
         #expect(e.execute(.open(target: "https://example.com"), mapping: nil).ok)
-        #expect(e.lastPID == 4242 && opens.calls.first?.1 == false)
+        #expect(e.lastPID == 4242 && opens.calls.first?.1 == true)
     }
 
     @Test func privateLinksRequireTheBoundBrowser() throws {
@@ -112,12 +113,12 @@ import Testing
         var out = executor(.dryRun, opens: opens).execute(.open(target: "Safari"), mapping: nil)
         #expect(out.ok && out.via == "dry-run" && out.observed["open"] == "app" && out.planned.isEmpty)
         #expect(opens.calls.isEmpty)
-        // Background opens without bringing it forward; drive brings it forward.
+        // Background and drive both bring it forward: "open Safari" means show it.
         out = executor(.background, opens: opens).execute(.open(target: "Safari"), mapping: nil)
         #expect(out.ok && out.via == "workspace")
         out = executor(.drive, opens: opens).execute(.open(target: "downloads"), mapping: nil)
         #expect(out.ok && out.observed["open"] == "folder")
-        #expect(opens.calls.map(\.1) == [false, true])
+        #expect(opens.calls.map(\.1) == [true, true])
         // Not found, in every mode, and no event is ever posted (Guide refuses
         // before it even looks the name up).
         for mode in InputMode.allCases {

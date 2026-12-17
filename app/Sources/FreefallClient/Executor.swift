@@ -697,7 +697,7 @@ public final class Executor {
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
-    /// bring it forward (drive); background opens without taking focus.
+    /// bring it forward; a shared app in background opens without taking focus.
     /// Returns an error string or nil. Replaceable in tests.
     public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
         let ws = NSWorkspace.shared
@@ -735,6 +735,32 @@ public final class Executor {
         return failed ? "open_failed" : nil
     }
 
+    /// The app at this path came to the front (a few seconds at most). Replaceable in tests.
+    public lazy var broughtForward: (String) -> Bool = { [unowned self] path in
+        // An app with no Dock icon never comes to the front.
+        if let pid = self.runningPID(path), NSRunningApplication(processIdentifier: pid)?.activationPolicy != .regular { return true }
+        return Self.comesForward(pid: { self.runningPID(path) }, front: self.frontmostPID, raise: { pid in
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        })
+    }
+
+    /// Wait for a process to be frontmost, asking it once more halfway.
+    static func comesForward(pid: () -> pid_t?, front: () -> pid_t?, raise: (pid_t) -> Void, wait: Double = 3) -> Bool {
+        let start = Date()
+        var raised = false
+        while true {
+            let p = pid()
+            if let p, front() == p { return true }
+            let gone = Date().timeIntervalSince(start)
+            if !(gone < wait) { return false }  // `<` only: see #1167
+            if !raised, gone > wait / 2, let p {
+                raised = true
+                raise(p)
+            }
+            usleep(20_000)
+        }
+    }
+
     /// Set by the session. Missing capture identity must never select a default browser.
     public var targetBrowser: () -> URL? = { nil }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
@@ -749,8 +775,9 @@ public final class Executor {
     }
 
     /// `open "name"`: no input events. Dry-run resolves and reports only.
-    /// Background opens without bringing anything forward; drive brings it
-    /// forward. A session with a target app opens only that app. Drive
+    /// What opens comes to the front, in background too ("open Notes" means
+    /// show it), except a shared app's background session, which never takes
+    /// the front. A session with a target app opens only that app. Drive
     /// reports only the opened app's display name for verification.
     func open(_ name: String) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
@@ -791,10 +818,11 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
-        // Background opens without bringing the app forward, so nothing says
-        // where the next keys go: a `press cmd+l` straight after `open
-        // "Safari"` came back as no_target_app, or went to the app used before.
+        let forward = mode == .drive || targetApp == nil
+        if let err = performOpen(target, forward) { return fail(err) }
+        // Background posts keys to one process, and nothing yet says which:
+        // a `press cmd+l` straight after `open "Safari"` came back as
+        // no_target_app, or went to the app used before.
         // The app just opened is now the one that receives pointless commands
         // (keys, typing) until a click names another.
         if mode == .background, held.isEmpty {
@@ -807,12 +835,24 @@ public final class Executor {
             case .folder: break
             }
         }
+        // Opened behind the window in front is not what was asked for, and the
+        // next picture would show the wrong app. (Drive's brain checks itself.)
+        if mode == .background, forward, let path = openedIn(target), !broughtForward(path) { return fail("open_behind") }
         var observed = ["open": kind]
         if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), app.bundleURL?.path == path {
             observed["opened_app"] = app.localizedName
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+    }
+
+    /// The app an open shows up in, nil when it cannot be named.
+    func openedIn(_ target: OpenTarget) -> String? {
+        switch target {
+        case .app(let path): return path
+        case .link(let url, let browser): return (browser ?? defaultHandler(url))?.path
+        case .folder: return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")?.path
+        }
     }
 
     // MARK: - copy X Y W H

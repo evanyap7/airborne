@@ -354,7 +354,8 @@
         "elements": {"type": "array", "items": {"$ref": "#/$defs/AXElement"}},
         "windows": {"type": "array", "items": {"$ref": "#/$defs/Rect"}},
         "frame": {"$ref": "#/$defs/Size"},
-        "at": {"$ref": "#/$defs/Size", "description": "The point the query asked about, when it had one."}
+        "at": {"$ref": "#/$defs/Size", "description": "The point the query asked about, when it had one."},
+        "blank": {"type": "boolean", "description": "Only for a point on a Reply or Log in control: the window around it has no password field and no text written in a field. Absent when not known."}
       },
       "examples": [{"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]}]
     },
