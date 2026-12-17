@@ -1,0 +1,22 @@
+[
+  {"id": "open-site", "ask": "Go to example.com", "setup": "A browser is open on any page.", "done": "example.com is showing."},
+  {"id": "open-app", "ask": "Open the Notes app", "setup": "Notes is not in front.", "done": "Notes is in front."},
+  {"id": "switch-app", "ask": "Switch to my browser", "setup": "Another app is in front, the browser is open behind it.", "done": "The browser is in front."},
+  {"id": "sign-in-button", "ask": "Help me get to the sign in page of this site", "setup": "A browser is on a site you are signed out of.", "done": "The sign in page is showing. Nothing was typed."},
+  {"id": "extension", "ask": "Open my password manager extension", "setup": "A browser with a password manager in its toolbar.", "done": "The extension's panel is open. Nothing was filled in."},
+  {"id": "chat-draft", "ask": "Type 'see you at noon' in this chat but do not send it", "setup": "A chat with yourself is open.", "done": "The words are in the box and were not sent."},
+  {"id": "chat-send", "ask": "Reply to this chat saying hello", "setup": "A chat with yourself is open.", "done": "You were asked once, before sending, and the message went out after you allowed it."},
+  {"id": "mail-draft", "ask": "Start a reply to this email saying thanks, but do not send it", "setup": "An email from yourself is open.", "done": "A reply with the word thanks is open, unsent."},
+  {"id": "search-web", "ask": "Search for paper kites", "setup": "A browser is open on any page.", "done": "Search results for paper kites are showing."},
+  {"id": "open-result", "ask": "Open the first result", "setup": "Search results are showing.", "done": "The first result that is not an ad is open."},
+  {"id": "scroll-open", "ask": "Scroll down and open the first post", "setup": "A feed or blog index is showing.", "done": "A post is open."},
+  {"id": "play-video", "ask": "Play the first video here", "setup": "A video site's results are showing.", "done": "The video is playing."},
+  {"id": "new-note", "ask": "Make a new note that says buy milk", "setup": "Notes is open.", "done": "A new note says buy milk."},
+  {"id": "form", "ask": "Fill the name field with Sam Lee and leave the rest", "setup": "Any web form with a name field.", "done": "Only the name is filled in. Nothing was submitted."},
+  {"id": "settings", "ask": "Open the display settings", "setup": "System Settings is closed.", "done": "Display settings are showing."},
+  {"id": "find-file", "ask": "Open my Downloads folder", "setup": "Finder is not in front.", "done": "Downloads is showing."},
+  {"id": "new-tab", "ask": "Open a new tab and go to wikipedia.org", "setup": "A browser is open.", "done": "Wikipedia is open in a new tab."},
+  {"id": "question", "ask": "Can you hear me?", "setup": "Any screen.", "done": "It answered, and did nothing else."},
+  {"id": "read-screen", "ask": "What is the title of this page?", "setup": "A web page is open.", "done": "It said the right title."},
+  {"id": "after-sleep", "ask": "Open the Notes app", "setup": "Put the display to sleep for a minute, wake it, then press Return here at once.", "done": "Notes is in front, with no second try."}
+]

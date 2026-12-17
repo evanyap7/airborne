@@ -1,0 +1,81 @@
+"""scripts/scorecard.py, with a stand-in for the running app: no model is called."""
+
+import asyncio
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "scorecard.py"
+pytestmark = pytest.mark.skipif(not SCRIPT.exists(), reason="needs scripts/scorecard.py")
+
+
+@pytest.fixture(scope="module")
+def card():
+    spec = importlib.util.spec_from_file_location("scorecard", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_there_are_twenty_tasks_each_with_a_way_to_judge_it(card):
+    tasks = json.loads(card.TASKS.read_text())
+    assert len({t["id"] for t in tasks}) == len(tasks) == 20
+    assert all(t["ask"] and t["setup"] and t["done"] for t in tasks)
+
+
+def test_nothing_runs_without_paid(card, monkeypatch, capsys):
+    monkeypatch.setattr(card.asyncio, "run", lambda *_: pytest.fail("called the app"))
+    assert card.main(["--only", "open-site", "--runs", "2"]) == 0
+    assert "2 runs would call your model" in capsys.readouterr().out
+
+
+def test_a_run_is_measured_from_the_rows_it_added(card, tmp_path):
+    log = tmp_path / "outcomes.jsonl"
+    log.write_text(json.dumps(dict(ran="click", ok=True)) + "\n")  # an earlier task
+    states = ["active", "stopped"]
+    added = [
+        dict(step="click", gate="allow", asked=True),
+        dict(ran="click", ok=True, ms=4),
+        dict(ran="type", ok=False, error="target_changed", ms=4),
+        dict(ran="say", ok=True, ms=0),
+        dict(turn=1, tokens_in=900, tokens_out=20),
+        dict(error="stopped", why="Task stopped: the app changed while it ran"),
+    ]
+
+    async def call(op, **args):
+        if op == "run_task":
+            with log.open("a") as fh:
+                fh.writelines(json.dumps(r) + "\n" for r in added)
+            return dict(task_id=1, state="active")
+        return dict(state=states.pop(0))
+
+    run = asyncio.run(card.run_one(dict(id="x", ask="do it"), log, call))
+    assert (run["state"], run["steps"], run["failed_steps"], run["approvals"]) == ("stopped", 2, 1, 1)
+    assert (run["tokens_in"], run["tokens_out"]) == (900, 20)
+    assert run["why"] == "Task stopped: the app changed while it ran"
+
+
+def test_a_task_that_never_ends_is_stopped(card, tmp_path):
+    ops = []
+
+    async def call(op, **args):
+        ops.append(op)
+        return dict(task_id=1, state="active")
+
+    run = asyncio.run(card.run_one(dict(id="x", ask="do it"), tmp_path / "none", call, limit_s=0))
+    assert run["state"] == "timeout" and ops[-1] == "stop"
+
+
+def test_the_summary_counts_what_ended_without_a_reason(card):
+    base = dict(id="a", seconds=2.0, approvals=1, tokens_in=10, tokens_out=1, steps=1, failed_steps=0)
+    text = card.summary(
+        [
+            dict(base, worked=True, state="done", why=None),
+            dict(base, worked=False, state="stopped", why=None),
+            dict(base, worked=False, state="stopped", why="Task stopped: you said no to a click"),
+        ]
+    )
+    assert "a                1/3  Task stopped: you said no to a click" in text
+    assert "1 of 3 worked (33%)" in text and "1 ended without a reason" in text

@@ -1,0 +1,148 @@
+"""Scorecard: 20 everyday requests against the running app, judged by you.
+
+    .venv/bin/python scripts/scorecard.py --list               # the tasks; nothing runs
+    .venv/bin/python scripts/scorecard.py --paid --label mine  # all of them, 3 times each
+    .venv/bin/python scripts/scorecard.py --paid --only open-site chat-send --runs 1
+    .venv/bin/python scripts/scorecard.py --show mine
+
+Each run calls the model you chose in the app and is billed by its provider,
+so nothing runs without --paid. Start the app first, with `log_outcomes = true`
+in ~/.config/freefall/config.toml: steps, approvals, times and tokens come
+from that log, and whether it worked comes from you. Results stay in
+~/.freefall/scorecards. Requests are typed, not spoken: this measures acting,
+not hearing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import statistics
+import sys
+import time
+from pathlib import Path
+
+TASKS = Path(__file__).with_suffix(".json")
+DATA = Path.home() / ".freefall"
+LIMIT_S = 180
+FINAL = {"done", "failed", "stopped", "cancelled"}
+
+
+def measure(rows: list[dict]) -> dict:
+    """What the outcome log says about one run."""
+    acted = [r for r in rows if r.get("ran") not in (None, "say", "done", "note", "task", "wait")]
+    return dict(
+        steps=len(acted),
+        failed_steps=sum(not r["ok"] for r in acted),
+        approvals=sum(r.get("asked") is True for r in rows),
+        tokens_in=sum(r.get("tokens_in", 0) for r in rows),
+        tokens_out=sum(r.get("tokens_out", 0) for r in rows),
+        why=next((r.get("why") or r["error"] for r in rows if "error" in r and "ran" not in r), None),
+    )
+
+
+def summary(runs: list[dict]) -> str:
+    """One line per task, then the totals."""
+    lines = []
+    for name in dict.fromkeys(r["id"] for r in runs):
+        mine = [r for r in runs if r["id"] == name]
+        why = next((r["why"] for r in mine if not r["worked"] and r["why"]), "")
+        lines.append(f"{name:16} {sum(r['worked'] for r in mine)}/{len(mine)}  {why}".rstrip())
+    good = sum(r["worked"] for r in runs)
+    silent = sum(not r["worked"] and r["state"] != "done" and not r["why"] for r in runs)
+    lines.append(
+        f"{good} of {len(runs)} worked ({good / len(runs):.0%}), median {statistics.median(r['seconds'] for r in runs):.1f} s, "
+        f"{sum(r['approvals'] for r in runs)} approvals asked, {silent} ended without a reason, "
+        f"{sum(r['tokens_in'] for r in runs)} tokens in and {sum(r['tokens_out'] for r in runs)} out"
+    )
+    return "\n".join(lines)
+
+
+async def call(op: str, **args):
+    """One request to the running app's brain. Never starts a brain of its own."""
+    from freefall.server import socket_path
+
+    reader, writer = await asyncio.open_unix_connection(socket_path(8765), limit=16 << 20)
+    try:
+        writer.write(json.dumps(dict(op=op, **args)).encode() + b"\n")
+        await writer.drain()
+        reply = json.loads(await reader.readline())
+    finally:
+        writer.close()
+    if "error" in reply:
+        raise ValueError(reply["error"])
+    return reply["value"]
+
+
+async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S) -> dict:
+    """Run one request to its end and read back what the log says about it."""
+    start = log.stat().st_size if log.exists() else 0
+    began = time.monotonic()
+    state = "failed"
+    why = None
+    try:
+        started = await call("run_task", text=task["ask"])
+        while (state := (await call("task_status", id=started["task_id"]))["state"]) not in FINAL:
+            if time.monotonic() - began > limit_s:
+                await call("stop")
+                state = "timeout"
+                break
+            await asyncio.sleep(0.25)
+    except ValueError as exc:
+        why = str(exc)
+    seconds = time.monotonic() - began
+    await asyncio.sleep(0.3)  # the last lines of the log
+    rows = []
+    if log.exists():
+        with log.open("rb") as fh:
+            fh.seek(start)
+            rows = [json.loads(line) for line in fh if line.strip()]
+    got = measure(rows)
+    return dict(id=task["id"], state=state, seconds=round(seconds, 2), **{**got, "why": got["why"] or why})
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--list", action="store_true", help="print the tasks and run nothing")
+    ap.add_argument("--show", metavar="LABEL", help="print the results saved under LABEL")
+    ap.add_argument("--paid", action="store_true", help="yes, call the model I chose in the app")
+    ap.add_argument("--only", nargs="+", metavar="ID")
+    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--label", default=time.strftime("%Y%m%d-%H%M"))
+    args = ap.parse_args(argv)
+    tasks = [t for t in json.loads(TASKS.read_text()) if not args.only or t["id"] in args.only]
+    if args.show:
+        print(summary(json.loads((DATA / "scorecards" / f"{args.show}.json").read_text())))
+        return 0
+    if args.list or not args.paid:
+        for t in tasks:
+            print(f"{t['id']:16} {t['ask']}")
+        if not args.list:
+            print(f"\n{len(tasks) * args.runs} runs would call your model. Add --paid to start.")
+        return 0
+    log = DATA / "outcomes.jsonl"
+    if not log.exists():
+        print("No outcome log yet: set log_outcomes = true, restart the app and ask it one thing.", file=sys.stderr)
+        return 1
+    out = DATA / "scorecards" / f"{args.label}.json"
+    out.parent.mkdir(mode=0o700, exist_ok=True)
+    runs: list[dict] = []
+    for t in tasks:
+        for n in range(args.runs):
+            input(f"\n{t['id']} {n + 1}/{args.runs}. {t['setup']} Press Return when ready. ")
+            try:
+                run = asyncio.run(run_one(t, log))
+            except OSError:
+                print("The app is not running.", file=sys.stderr)
+                return 1
+            print(f"{run['state']} in {run['seconds']} s. {run['why'] or ''}")
+            run["worked"] = input(f"Expected: {t['done']} Did it? [y/N] ").strip().lower() in ("y", "yes")
+            runs.append(run)
+            out.write_text(json.dumps(runs, indent=1))  # after every run, so a stop loses nothing
+    print("\n" + summary(runs) + f"\nSaved to {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
