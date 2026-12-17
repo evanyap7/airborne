@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
@@ -12,11 +13,13 @@ from PIL import Image
 from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import STOPPED_BEFORE_SEND, Brain, RunResult
+from ..brain.prompt import blind_prompt
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
 from ..platforms import resolve_platform
+from ..providers.base import Message
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
@@ -119,6 +122,8 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+BLIND_AFTER_S = 3  # a request waits this long for the screen before it is tried without one
+BLIND_REPLY_S = 15  # and that try takes at most this long
 CONFIRM_WAIT_S = 60  # how long an approval stays open
 
 
@@ -479,6 +484,49 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+
+    async def _run(self, task):
+        # A scripted planner has one script, for the screen: nothing to ask it.
+        if not self.executor.scripted and not await self._sees_screen(BLIND_AFTER_S):
+            if (answer := await self.answer_blind(task)) is not None:
+                return RunResult("done", summary=answer)
+        return await super()._run(task)  # waits for the screen to come back, or says why it did not
+
+    async def _sees_screen(self, timeout) -> bool:
+        def current(f):
+            # Runs under the ring's lock: nothing here may ask the ring.
+            held = self.frames_held and self.frames_held() is not None
+            return not held and (self.frame_ready is None or self.frame_ready(f))
+
+        return await self.ring.wait_for(current, timeout, poll=0.1) is not None
+
+    async def answer_blind(self, task) -> str | None:
+        """Answer a request that needs no screen while there is none, in words
+        only. None: it needs the screen, or the model gave no clean answer.
+        Nothing this reply says is ever run as a command but `say`."""
+        hints = "\n".join(self.private_hints)  # the user's memory and earlier tasks
+        messages = [
+            Message("system", blind_prompt(self.cfg.language)),
+            Message("user", f"The user says: {task}" + (f"\n\n{hints}" if hints else "")),
+        ]
+        reply = ""
+        try:
+            async with asyncio.timeout(BLIND_REPLY_S):
+                async for chunk in self.provider.stream(messages, images=[], max_tokens=self.cfg.max_tokens):
+                    reply += chunk
+        except Exception as exc:
+            self._log("blind", answered=False, error=type(exc).__name__)
+            return None
+        lines = [parse_line(line, width=1, height=1) for line in reply.splitlines() if line.strip()]
+        spoken = [c.args["text"] for c in lines if isinstance(c, Command) and c.verb == "say"]
+        clean = all(isinstance(c, Command) and c.verb in ("say", "done") for c in lines)
+        answer = " ".join(spoken).strip() if clean and not self.killswitch.stopped else ""
+        self._log("blind", answered=bool(answer))
+        if not answer:
+            return None
+        self.said.append(answer)
+        await self.executor.s.emit("say", text=answer)
+        return answer
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when

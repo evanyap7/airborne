@@ -22,7 +22,7 @@ from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
-from ..brain import BrainConfig
+from ..brain import BrainConfig, RunResult
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import split_spec
@@ -241,6 +241,19 @@ def failure_note(result, message: str) -> str:
         claim = " ".join(redact(result.summary).split())
         return f"Not verified: {claim}"[:300]
     return message
+
+
+FRESH_WAIT_S = 5  # how long an action waits for a picture newer than the last stop
+
+
+NO_PICTURE = (
+    "no new picture of the screen came, so nothing was done. "
+    "Try again; if it goes on, check Screen Recording in System Settings."
+)
+
+
+class NoFreshFrame(ValueError):
+    """No picture of the screen came in time, and the app gave no reason."""
 
 
 # How long stop waits for cancelled Live tools to send their "stopped" reply.
@@ -1192,9 +1205,9 @@ class Session:
                     or self._frame_generation != generation
                     or (self.frame_hold(f) is None and (after is None or f.t > after))
                 ),
-                5,
+                FRESH_WAIT_S,
             ):
-                raise ValueError("waiting for a fresh frame")
+                raise NoFreshFrame("waiting for a fresh frame")
             if self._frame_generation != generation and not allow_held:
                 # Any hold during the wait refuses the action, even one
                 # already cleared by now.
@@ -1223,10 +1236,18 @@ class Session:
             await self.publish_tasks()
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh(allow_held=True)
+                seen = True
+                try:
+                    await self.fresh(allow_held=True)
+                except NoFreshFrame:
+                    seen = False
                 self.planning = b
                 try:
-                    if routine is None:
+                    if routine is None and not seen:
+                        result = await self.without_screen(b, t.title)
+                    elif not seen:
+                        result = RunResult("error", error=NO_PICTURE)
+                    elif routine is None:
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
@@ -1291,6 +1312,11 @@ class Session:
         self.current = None
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
+
+    async def without_screen(self, b, text):
+        """No picture newer than the request came: answer it if it needs none."""
+        answer = await b.answer_blind(text)
+        return RunResult("error", error=NO_PICTURE) if answer is None else RunResult("done", summary=answer)
 
     async def task_crashed(self, t, exc: Exception) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""

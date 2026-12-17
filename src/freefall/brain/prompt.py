@@ -242,6 +242,21 @@ def _language_hint(language: str) -> str:
     return LANGUAGE_PROMPT.format(name=language_name(language))
 
 
+# A request made while the app sends no screen (SessionBrain.answer_blind).
+BLIND_PROMPT = """You are Freefall, a voice assistant on the user's computer. Right now you cannot see the screen and cannot do anything on the computer: the picture of the screen is being restored.
+
+If what the user says can be answered in full from what you know and what is written below, reply with exactly one line:
+say "your answer"         (spoken aloud: one to three short, plain sentences)
+
+In every other case reply with exactly one line:
+needs_screen
+That includes any request to open, click, type, write, send, find, play or change something, any question about what is on the screen or in an app, and whenever you are not sure. Never say that you did something."""
+
+
+def blind_prompt(language: str = "") -> str:
+    return BLIND_PROMPT + _language_hint(language)
+
+
 def _guide_prompt(platform: str, draw: bool = True) -> str:
     prompt = GUIDE_PROMPT if draw else GUIDE_PROMPT_V1
     if platform == "macos":
