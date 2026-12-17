@@ -71,6 +71,8 @@ def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True
                     elif kind == "confirm.request":
                         asked.append(d["summary"])
                         await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=False)
+                    elif kind == "error":
+                        assert "Task failed" not in d["message"], d["message"]  # a crash, not a refusal
                     elif kind == "task.updated" and d.get("state") in ("done", "failed", "stopped", "cancelled"):
                         return
 

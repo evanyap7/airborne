@@ -1588,7 +1588,9 @@ class Brain:
     def _report(self, cmd: Command, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:
         gate = verdict.action
         if verdict.risk is not None:
-            gate += f" risk={verdict.risk:.2f} ({verdict.backend}, {verdict.decision_ms:.0f} ms)"
+            # A line a rule settled was never scored: no model, no time.
+            scored = "" if verdict.decision_ms is None else f" ({verdict.backend}, {verdict.decision_ms:.0f} ms)"
+            gate += f" risk={verdict.risk:.2f}{scored}"
         if verdict.fast or verdict.action == "confirm":
             gate += f" [{verdict.reason}]"
         evs = " ".join(e.describe() for e in events if e.kind != "sleep")
