@@ -19,7 +19,7 @@ enum WrittenCheck {
     /// False: there is one. Nil: a read failed, or the window was too big to
     /// look through in `limit` seconds. The brain then asks.
     static func nothingWritten<E>(in window: E, role: (E) -> Read<String>, subrole: (E) -> Read<String>, value: (E) -> Read<String>,
-                                  children: (E) -> Read<[E]>, now: () -> Double, maxNodes: Int = 8000, limit: Double = 1) -> Bool? {
+                                  children: (E) -> Read<[E]>, now: () -> Double, maxNodes: Int = 20_000, limit: Double = 1) -> Bool? {
         let end = now() + limit
         var stack = [(window, false)]
         var seen = 0
