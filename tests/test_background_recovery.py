@@ -215,6 +215,53 @@ def test_recoverable_table_and_prompts():
     assert system_prompt(platform="macos", app_client=True, guide=True) == system_prompt(platform="macos", guide=True)
 
 
+APP_SHORTCUT = (
+    "bad_command: system shortcut (app search, app switcher, screenshot, Dock, VoiceOver or a focus key) is not sent "
+    "while keys go only to the shared app"
+)
+
+
+@pytest.mark.parametrize(
+    "line, error, why",
+    [
+        ("click 10 10", "no_frame_mapping", "no_frame_mapping"),
+        ('open "https://example.com/kites"', "open_invalid_url", "%20"),
+        ("press cmd+shift+4", APP_SHORTCUT, "shared app"),
+    ],
+)
+def test_a_line_that_posted_nothing_goes_back_with_its_reason(monkeypatch, line, error, why):
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [[line], ['open "Safari"'], ['done "ok"']], seen)
+
+    async def run():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="open Safari and look up kites")
+            await refuse(ws, (await until(ws, "computer.commands"))["cmds"][0], error)
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert f"{line} did not run" in seen[1][1] and why in seen[1][1]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "bad_command: system chord (lock, log out or Force Quit) is never sent",
+        "bad_command: stopped by the user",
+        "bad_command: interrupted by the user",
+        "bad_command: the user holds a modifier key",
+        "bad_command",
+        "off_target_window: another window came to the front while typing",
+    ],
+)
+def test_a_hard_refusal_or_the_user_is_never_worked_around(error):
+    assert recoverable(error, "background") is None
+
+
 async def run_tasks(ws, s, texts, via="user"):
     """Run each text as a task to its end; via="mcp" starts it over the control channel."""
     for text in texts:

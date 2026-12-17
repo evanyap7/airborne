@@ -410,7 +410,13 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    "no_frame_mapping": "the picture you aimed at was no longer current. Look at the new screenshot and aim again.",
+    "open_invalid_url": "that address is not valid. Check it, and write a space as %20.",
+    # bad_command covers hard refusals and the user's own stop too: only this one, by its words.
+    "bad_command: system shortcut": "keys go only to the shared app in this session, so system shortcuts "
+    "are not sent. Use the app's own menus and buttons.",
 }
+APP_SHORTCUT_REFUSED = "bad_command: system shortcut"
 # What the user reads when a refused line ends the task: "Task stopped: ..."
 ACTION_WORDS = {
     "click": "a click",
@@ -485,6 +491,8 @@ def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
     if not isinstance(error, str) or mode not in ("background", "dry-run"):
         return None
+    if error.startswith(APP_SHORTCUT_REFUSED):
+        return RECOVERY_HINTS[APP_SHORTCUT_REFUSED]
     return RECOVERY_HINTS.get(error.split(":")[0].strip())
 
 
