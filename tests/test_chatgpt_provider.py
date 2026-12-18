@@ -663,7 +663,7 @@ PLAN_MODEL_ERROR = json.dumps(
     "model, hint",
     [
         ("", "Codex used the model in its own settings"),
-        ("gpt-6.1-terra", 'Freefall asked Codex for "gpt-6.1-terra". Set the model to "default"'),
+        ("gpt-6.1-terra", 'Airborne asked Codex for "gpt-6.1-terra". Set the model to "default"'),
     ],
 )
 def test_a_model_the_plan_does_not_offer_reads_plainly_and_says_what_to_do(model, hint):

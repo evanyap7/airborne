@@ -294,7 +294,7 @@ def verify_signature(manifest: bytes, signature_b64: bytes, keys: list[bytes]) -
             return
         except InvalidSignature:
             continue
-    raise UpdateError("The update is not signed by Freefall's update key, so it was refused.")
+    raise UpdateError("The update is not signed by Airborne's update key, so it was refused.")
 
 
 # ---------------------------------------------------------------- manifest
@@ -438,7 +438,7 @@ def _find(feed: Feed, current: tuple[int, int, int], platform: str, keys: list[b
         raise UpdateError("GitHub's answer was not readable. Try again later.") from None
     rel = pick_release(releases, current)
     if rel is None:
-        return {"status": "up_to_date", "message": "Freefall is up to date."}
+        return {"status": "up_to_date", "message": "Airborne is up to date."}
     tag = rel["tag_name"]
     manifest_raw = fetch(feed, feed.asset_url(tag, MANIFEST_NAME), MAX_MANIFEST_BYTES, timeout=timeout)
     sig = fetch(feed, feed.asset_url(tag, SIGNATURE_NAME), MAX_SIGNATURE_BYTES, timeout=timeout)
@@ -453,7 +453,7 @@ def _find(feed: Feed, current: tuple[int, int, int], platform: str, keys: list[b
         return {
             "status": "no_build",
             "version": m.version,
-            "message": f"Freefall {m.version} has no build for this computer ({platform}).",
+            "message": f"Airborne {m.version} has no build for this computer ({platform}).",
         }
     return Found(m, asset, feed.download_base + f"/{feed.repo}/releases/tag/{tag}")
 
@@ -568,8 +568,8 @@ def cmd_update(args) -> int:
 
 def _sentence(out: dict) -> str:
     if out["status"] == "downloaded":
-        return f"Freefall {out['version']} downloaded and verified: {out['path']}"
-    return f"Freefall {out['version']} is available (you have {out['current']}). Notes: {out['notes_url']}"
+        return f"Airborne {out['version']} downloaded and verified: {out['path']}"
+    return f"Airborne {out['version']} is available (you have {out['current']}). Notes: {out['notes_url']}"
 
 
 def _own_version() -> str:

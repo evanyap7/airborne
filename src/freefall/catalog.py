@@ -11,7 +11,7 @@ date is shown.
 
 `tested_models.json` (committed next to this file) lists the models that
 passed the Freefall benchmark; they are marked "tested with
-Freefall".
+Airborne".
 """
 
 from __future__ import annotations

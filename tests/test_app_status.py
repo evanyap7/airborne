@@ -55,18 +55,18 @@ def test_missing_grants_name_freefall_not_the_terminal():
     lines, fixes = app_status.report(s, None, now=NOW)
     text = "\n".join(fixes)
     assert len(fixes) == 3
-    assert "Screen Recording is off for Freefall" in text
-    assert "Accessibility is off for Freefall" in text and "System & App Protection Override" in text
-    assert "the microphone is off for Freefall" in text
-    assert text.count("turn on Freefall (not this terminal)") == 2
+    assert "Screen Recording is off for Airborne" in text
+    assert "Accessibility is off for Airborne" in text and "System & App Protection Override" in text
+    assert "the microphone is off for Airborne" in text
+    assert text.count("turn on Airborne (not this terminal)") == 2
     assert "MISSING" in "\n".join(lines) and "DENIED" in "\n".join(lines)
 
 
 def test_talk_shortcut_problem_is_a_fix():
     _, fixes = app_status.report(status(talk_shortcut_problem="⌥Space is already used by another app."), None, now=NOW)
     assert fixes == [
-        "Freefall.app's talk shortcut does not work: ⌥Space is already used by another app. "
-        "Pick another in Freefall > Settings > Shortcuts."
+        "Airborne.app's talk shortcut does not work: ⌥Space is already used by another app. "
+        "Pick another in Airborne > Settings > Shortcuts."
     ]
 
 
@@ -86,7 +86,7 @@ def test_installed_app_without_a_check_says_to_open_it_once(tmp_path, monkeypatc
     assert app_status.installed_app(tmp_path) == app
     lines, fixes = app_status.report(None, app, now=NOW)
     assert "no check recorded yet" in lines[0]
-    assert "open -a Freefall" in fixes[0] and "belong to this terminal, not to Freefall.app" in fixes[0]
+    assert "open -a Airborne" in fixes[0] and "belong to this terminal, not to Airborne.app" in fixes[0]
 
 
 def test_no_app_and_no_check_is_cli_only():
@@ -157,11 +157,11 @@ def test_doctor_prints_the_app_section_and_demotes_terminal_rows(monkeypatch, ca
     # Doctor wraps to the terminal width, and the public CLI name is longer.
     flat = " ".join(out.split())
     assert "Permissions of Ghostty, the app that runs this terminal (only for freefall run here):" in flat
-    assert "Freefall.app's own permissions (recorded by the app" in flat
+    assert "Airborne.app's own permissions (recorded by the app" in flat
     fixes = flat.split("To fix (")[1]
-    assert "Accessibility is off for Freefall" in fixes
+    assert "Accessibility is off for Airborne" in fixes
     assert "turn on Ghostty" not in fixes
-    assert "Note (only for freefall run in this terminal, Freefall.app does not need it)" in flat
+    assert "Note (only for freefall run in this terminal, Airborne.app does not need it)" in flat
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Freefall.app is macOS only")
@@ -170,7 +170,7 @@ def test_app_ready_but_terminal_not_points_to_the_app_not_the_cli_run(monkeypatc
     "All good. Try ... freefall run", which fails in that terminal and sends people back to granting it."""
     out = run_doctor(monkeypatch, capsys, tmp_path, status(), [("Screen Recording", "MISSING", "capture")])
     assert "To fix (" not in out
-    assert "All good. Try a request in Freefall.app" in out
+    assert "All good. Try a request in Airborne.app" in out
     assert "freefall run --text" not in out.split("All good.")[1]
 
 
@@ -178,7 +178,7 @@ def test_app_ready_but_terminal_not_points_to_the_app_not_the_cli_run(monkeypatc
 def test_app_and_terminal_ready_offer_both(monkeypatch, capsys, tmp_path):
     out = run_doctor(monkeypatch, capsys, tmp_path, status(), [("Screen Recording", "ok", "capture")])
     line = out.split("All good.")[1]
-    assert "Try a request in Freefall.app" in line and "From this terminal: freefall run --text" in line
+    assert "Try a request in Airborne.app" in line and "From this terminal: freefall run --text" in line
 
 
 def test_all_good_line():
