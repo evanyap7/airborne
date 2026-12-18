@@ -1,6 +1,6 @@
 # Security
 
-Freefall can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+Airborne can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
 
 ## Reporting a vulnerability
 
@@ -21,4 +21,4 @@ Please report privately to the maintainers (open a private security advisory on 
 - Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
 - `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
 - Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
-- Command line: grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from. Mac app: grant Screen Recording, Accessibility and Microphone to Freefall itself (Input Monitoring only if macOS asks), not to a terminal.
+- Command line: grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from. Mac app: grant Screen Recording, Accessibility and Microphone to Airborne itself (Input Monitoring only if macOS asks), not to a terminal.
