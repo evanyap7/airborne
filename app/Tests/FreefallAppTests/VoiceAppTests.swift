@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import FreefallClient
+@testable import FreefallClient
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -112,4 +112,27 @@ private func voiceState(_ name: String) -> AppState {
     release = true
     try? await Task.sleep(nanoseconds: 100_000_000)
     #expect(s.voiceCheck == nil)  // the answer was about the old voice
+}
+
+@MainActor @Test func onlyALineTheVoiceSaysPutsOffTheWarmUp() async {
+    let s = voiceState("warm-use")
+    var clock: TimeInterval = 1_000
+    s.voiceWarmer = VoiceWarmer(load: { req in (Data(), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!) },
+                                now: { clock }, repeating: { _, _ in { } })
+    s.voiceOn = true
+    s.voiceEngine = .voicestudio
+    let reply = SilentSpeech()
+    s.session?.speaker = reply  // never the real VoiceStudio
+    s.wire(s.session!)
+    #expect(await s.voiceWarmer.tick())
+    clock += VoiceWarmSchedule.every
+    // A reply that is only code says nothing: VoiceStudio was not used.
+    s.session?.handle(Envelope(type: EventType.say, ts: 0, data: ["text": .string("```\nls -la\n```")]))
+    #expect(reply.spoken.isEmpty)
+    #expect(await s.voiceWarmer.tick())
+    clock += VoiceWarmSchedule.every
+    // A spoken line did use it: no warm-up for another few minutes.
+    s.session?.handle(Envelope(type: EventType.say, ts: 0, data: ["text": .string("Done.")]))
+    #expect(reply.spoken == ["Done."])
+    #expect(await !s.voiceWarmer.tick())
 }

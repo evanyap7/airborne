@@ -116,6 +116,8 @@ public struct SessionEvents {
     public var task: (TaskUpdated) -> Void = { _ in }
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
+    /// A `say` line was handed to the voice: the part it says.
+    public var spoken: (String) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
@@ -1241,6 +1243,7 @@ public final class ClientSession {
         if live == nil, !stopped, let speaker, let spoken = SpokenLine.of(text) {
             voiceLatency.arrived(spoken)
             speaker.speak(spoken)
+            events.spoken(spoken)
         }
         events.say(text)
     }

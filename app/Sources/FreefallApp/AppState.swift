@@ -1205,8 +1205,10 @@ final class AppState: ObservableObject {
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
         }
+        // Only a line the voice says keeps VoiceStudio loaded: not one shown
+        // while Live talks, or one that is only code.
+        s.events.spoken = { [weak self] _ in self?.voiceWarmer.used() }
         s.events.say = { [weak self] text in
-            self?.voiceWarmer.used()  // a spoken line keeps VoiceStudio loaded too
             self?.demoSaid = text
             self?.showAnswer(text)
         }
