@@ -37,17 +37,25 @@ def local(line, task):
     return asyncio.run(gate.assess(parse_line(line, width=1280, height=831), None, f"Task: {task}\nRecent: "))
 
 
-def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True, blank=None, bundle=None):
+def run(
+    monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True, blank=None, bundle=None, table=None
+):
     """Run `lines` in a whole-screen session with the offline decider. `under`
     is what the client finds under any point, `focus` what it reports as
-    focused after each line. Approvals are refused. Returns (ran, asked)."""
+    focused after each line, `table` the list of the app in front it sends
+    first (Settings > Privacy on). Approvals are refused. Returns (ran, asked)."""
     as_brain_host(monkeypatch, "macos")
     planner(monkeypatch, [lines, ['done "ok"']], [])
     ran, asked, asks = [], [], []
+    caps = (["ax.query"] if query else []) + (["ax.elements", "ax.elements.front"] if table else [])
 
     async def main():
-        async with client("background", platform="macos", capabilities=["ax.query"] if query else []) as (ws, s):
+        async with client("background", platform="macos", capabilities=caps) as (ws, s):
             s.cfg.provider, s.cfg.decider = "openrouter:test/planner", "local"
+            if table:
+                elements = [dict(el, n=n) for n, el in enumerate(table, 1)]
+                await send(ws, "ax.elements", table="t1", frame_seq=17, frame=[128, 96], elements=elements)
+                await asyncio.sleep(0.05)
             await send(ws, "input.text.append", text=task)
             async with asyncio.timeout(20):
                 while True:
@@ -279,3 +287,41 @@ def test_a_password_asks_on_its_way_into_a_document_too(monkeypatch):
     lines = ["press cmd+n", 'type "the password is kite"']
     ran, asked, _ = run(monkeypatch, NEW_NOTE, lines, focus=NOTE, bundle="com.apple.Notes")
     assert ran == ["press cmd+n"] and len(asked) == 1
+
+
+# ------------------------------------------- with the list of the app in front
+#
+# With the list on (Settings > Privacy), the brain already knows the name
+# under a click. A sign-in link or a Reply button then asked every time: the
+# name alone is a risky word, and only the client can say the page has no
+# password field and nothing half written.
+
+
+@pytest.mark.parametrize("role, title", OPENERS)
+def test_reply_and_log_in_from_the_list_run_where_nothing_is_filled_in(monkeypatch, role, title):
+    el = dict(LINK, role=role, title=title)
+    ran, asked, asks = run(monkeypatch, REPLY, ["click 10 12"], under=[el], blank=True, table=[el])
+    assert (ran, asked, asks) == (["click 10 12"], [], [(10, 12)])
+
+
+@pytest.mark.parametrize("role, title", OPENERS)
+@pytest.mark.parametrize("blank", [False, None])
+def test_reply_and_log_in_from_the_list_still_ask_where_something_is_filled_in(monkeypatch, role, title, blank):
+    el = dict(LINK, role=role, title=title)
+    ran, asked, _ = run(monkeypatch, REPLY, ["click 10 12"], under=[el], blank=blank, table=[el])
+    assert ran == [] and asked == [f'click 10 12 ({"link" if role == "AXLink" else "button"} "{title}")']
+
+
+@pytest.mark.parametrize("title", ["Send", "Pay now", "Delete", "Sign in with Example", "Reply and archive", "Submit"])
+def test_every_other_risky_name_in_the_list_asks_without_looking(monkeypatch, title):
+    el = dict(LINK, title=title)
+    ran, asked, asks = run(monkeypatch, REPLY, ["click 10 12"], under=[el], blank=True, table=[el])
+    assert ran == [] and len(asked) == 1 and asks == []
+
+
+def test_a_list_name_the_client_no_longer_sees_there_asks(monkeypatch):
+    # The list said Log in; the client now finds Send under the point.
+    ran, asked, _ = run(
+        monkeypatch, REPLY, ["click 10 12"], under=[SEND], blank=True, table=[dict(LINK, title="Log in")]
+    )
+    assert ran == [] and asked == ['click 10 12 (button "Send")']

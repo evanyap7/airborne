@@ -1892,6 +1892,18 @@ class SafetyGate:
         return ""
 
     @staticmethod
+    def opens_forms_only(cmd: Command, under: str, targets: Sequence[dict]) -> bool:
+        """A pixel click whose known target asks only because a name of it is
+        Reply, Log in or Sign in (`opens_a_form`). The same button posts or
+        sends a password once something is filled in, so only the client can
+        settle it (`landed`, with `blank`). Any other risky name on the way,
+        or a risky dialog around it, keeps the floor."""
+        if cmd.verb != "click" or "x" not in cmd.args or under or not targets:
+            return False
+        openers = [el for el in targets if opens_a_form(el)]
+        return bool(openers) and all(el in openers or not SafetyGate.floor(cmd, "", [el]) for el in targets)
+
+    @staticmethod
     def fast_field(el: object) -> bool:
         """An ordinary named text field the fast path may act on."""
         if not isinstance(el, dict):
@@ -1988,12 +2000,18 @@ class SafetyGate:
             backend = f"{backend} (offline check returned no usable risk score)"
         elif decided is not None:
             score = max(score, decided)
+        # A Reply or Log in button the brain already knows by name scores
+        # high on its own name: like the request's words, that is for the
+        # client to settle, as long as the line itself says nothing risky.
+        line_risk = self.local_risk(action)
+        if line_risk >= self.threshold and self.opens_forms_only(cmd, under, targets):
+            line_risk = self.local_risk(f"Proposed action: {cmd.raw}")
         by_request = (
             by_request
             and score is not None
             and score >= self.threshold
             and (decided is None or decided < self.threshold)
-            and self.local_risk(action) < self.threshold
+            and line_risk < self.threshold
         )
         return score, ms, backend, by_request
 
@@ -2122,7 +2140,8 @@ class SafetyGate:
                 and score is not None
                 and (by_request or score < self.threshold or cmd.verb == "type")
             ):
-                v.unseen = floor in ("", UNKNOWN_FOCUS) and self.can_look(cmd, held)
+                opener = self.opens_forms_only(cmd, under, targets)
+                v.unseen = (floor in ("", UNKNOWN_FOCUS) or opener) and self.can_look(cmd, held)
         return v or Verdict("allow")
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
