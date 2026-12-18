@@ -69,7 +69,13 @@ public final class VoiceWarmer: @unchecked Sendable {
     }
 
     public func stop() {
-        lock.withLock { running = false }
+        lock.withLock {
+            running = false
+            generation += 1
+            busy = false
+            pending?.cancel()
+            pending = nil
+        }
         restart()
     }
 
@@ -92,9 +98,22 @@ public final class VoiceWarmer: @unchecked Sendable {
         kick()
     }
 
+    /// One tick at a time: while a warm-up is still out (a cold load takes
+    /// about 30 s, past the next tick), `pending` stays that task, so turning
+    /// the voice off cancels the request in flight.
     private func kick() {
-        let task = Task { [weak self] in _ = await self?.tick() }
-        lock.withLock { pending = task }
+        lock.withLock {
+            guard pending == nil else { return }
+            let gen = generation
+            pending = Task { [weak self] in
+                _ = await self?.tick()
+                self?.finished(gen)
+            }
+        }
+    }
+
+    private func finished(_ gen: Int) {
+        lock.withLock { if generation == gen { pending = nil } }
     }
 
     /// Sends a warm-up when one is due. False when not: off, too soon, one

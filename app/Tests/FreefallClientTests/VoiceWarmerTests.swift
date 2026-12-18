@@ -119,3 +119,44 @@ import Testing
         #expect(body?["voice"] as? String == "demo0001" && body?["model"] as? String == "omnivoice")
     }
 }
+
+/// A warm-up still waiting on a cold VoiceStudio (about 30 s) is cancelled
+/// when the voice is turned off, even after a later tick looked in.
+@Suite struct VoiceWarmerCancelTests {
+    typealias Box = GuideTests.Box
+
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 2) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test func turningTheVoiceOffCancelsAWarmUpStillInFlight() async {
+        let posts = Box(0), cancelled = Box(0)
+        let fire = Box<[() -> Void]>([])
+        let warmer = VoiceWarmer(
+            load: { [posts, cancelled] req in
+                if req.httpMethod == "POST" {
+                    posts.value += 1
+                    // A cold VoiceStudio: no answer until the request is cancelled.
+                    while true {
+                        do { try await Task.sleep(nanoseconds: 5_000_000) } catch {
+                            cancelled.value += 1
+                            throw error
+                        }
+                    }
+                }
+                return (Data(), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            },
+            now: { 5_000 },
+            repeating: { [fire] _, action in fire.value.append(action); return { } })
+        warmer.update(SpeechSettings(enabled: true, engine: .voicestudio))
+        warmer.start()
+        await waitUntil { posts.value == 1 }
+        fire.value.first?()  // the next tick, 30 s later: the warm-up is still out
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        warmer.update(SpeechSettings(enabled: false, engine: .voicestudio))
+        await waitUntil { cancelled.value == 1 }
+        #expect(cancelled.value == 1)
+        #expect(posts.value == 1)
+    }
+}
