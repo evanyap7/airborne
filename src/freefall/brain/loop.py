@@ -77,6 +77,11 @@ LET_GO_TIMEOUT_S = 3.0
 # conversation starts again from the current screen. Turns are never dropped
 # from the middle, because the earlier ones must go back exactly as they were.
 CONVO_TURNS = 12
+NO_TEXT = "the planner returned no text"
+EMPTY_REPLY_NOTE = (
+    "Your last reply was empty, so nothing ran. Reply with the next command lines. "
+    'If the task is already finished, reply with done "..." and a short summary.'
+)
 EARLIER_TURNS_NOTE = (
     "The earlier turns of this task are above, with what you did in each. Their screenshots, coordinates "
     "and element numbers are old: only the screenshot and lists in this message show the screen now.\n"
@@ -1979,7 +1984,8 @@ class Brain:
                 elif not guard.text.strip() and not self._stopping():
                     # A stream of role or usage events can end normally. Sending
                     # the screen again with command feedback would waste a turn.
-                    raise ProviderError("the planner returned no text")
+                    how = getattr(getattr(self.provider, "timing", None), "stop_reason", None)
+                    raise ProviderError(NO_TEXT + (f" (the model stopped with {how})" if how else ""))
                 elif getattr(getattr(self.provider, "timing", None), "truncated", False) and parser.buffer.strip():
                     # The reply stopped at the token limit in the middle of a
                     # line: `click 640 300` cut to `click 640 3` is a valid
@@ -2464,6 +2470,7 @@ class Brain:
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
+        nudged = False  # this turn was already planned again after an empty reply
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -2549,6 +2556,21 @@ class Brain:
                     )
                     turn -= 1  # the same turn again
                     continue
+                empty = self._model_failed and isinstance(exc, ProviderError) and str(exc).startswith(NO_TEXT)
+                if empty and self._convo and not nudged and self._turn_commands == 0 and not self.killswitch.stopped:
+                    # With its earlier turns in front of it, a planner can
+                    # end a reply without a word. Nothing ran, so the turn is
+                    # planned once more and told so. Only inside a kept
+                    # conversation: an empty first reply still ends the task
+                    # (#832), and so does a second empty one below.
+                    nudged = True
+                    self.print(f"model reply empty ({error_text(exc, limit=200)}); planning this turn once more")
+                    self._log("turn_retry", turn=turn, error=error_text(exc, limit=500))
+                    self.feedback = feedback_before + [f for f in self.feedback if f not in feedback_before]
+                    self.feedback.append(EMPTY_REPLY_NOTE)
+                    self.extra_images = images_before + self.extra_images
+                    turn -= 1  # the same turn again
+                    continue
                 wait = blip_delay(exc) if self._model_failed else None
                 if wait is not None and not blip_retried and self._turn_commands == 0 and not self.killswitch.stopped:
                     # A model blip (busy, a 5xx, a timeout, a dropped stream)
@@ -2582,7 +2604,7 @@ class Brain:
                 if self._model_failed:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
-            reread = blip_retried = False
+            reread = blip_retried = nudged = False
             result.commands += n
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"

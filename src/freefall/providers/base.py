@@ -169,6 +169,7 @@ class StreamTiming:
     first_token_at: float | None = None  # first non-empty text delta
     done_at: float | None = None
     input_tokens: int | None = None
+    stop_reason: str | None = None  # why the model ended its reply, when the provider says
     output_tokens: int | None = None
     # Prompt tokens the provider's cache served and stored, where it reports
     # them. Neither is part of input_tokens, which is then the rest only.

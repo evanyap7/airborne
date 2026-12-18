@@ -191,6 +191,35 @@ def test_an_empty_reply_is_not_kept(words):
         assert all(m.content.strip() for m in call["messages"] if m.role == "assistant")
 
 
+# ------------------------------------------------------- an empty reply
+#
+# With its own earlier turns in front of it, Claude can end a reply without
+# a word, as if there were nothing left to say. Nothing of that turn ran.
+
+
+def test_an_empty_reply_after_earlier_turns_is_asked_for_once_more():
+    p = Talker(script=["click 100 200\n", "", 'done "opened"\n'])
+    _, result = run(p)
+    assert result.status == "done" and len(p.calls) == 3
+    # The empty turn left nothing behind: the same one earlier turn, and a word about it.
+    assert [m.role for m in sent(p, 3)] == ["system", "user", "assistant", "user"]
+    assert "Your last reply was empty" in sent(p, 3)[3].content
+    assert "Your last reply was empty" not in sent(p, 2)[3].content
+
+
+def test_a_second_empty_reply_ends_the_task():
+    p = Talker(script=["click 100 200\n", "", ""])
+    _, result = run(p)
+    assert result.status == "error" and len(p.calls) == 3
+    assert result.error == "the planner returned no text" and result.failed_model == p.name
+
+
+def test_an_empty_first_reply_still_ends_the_task_at_once():
+    p = Talker(script=["", 'done "never"\n'])
+    _, result = run(p)
+    assert result.status == "error" and len(p.calls) == 1
+
+
 # ------------------------------------------- the brain and Claude together
 
 
@@ -231,3 +260,14 @@ def test_claude_gets_its_first_turn_back_unchanged_with_the_second_screen(mock, 
     # Two marks: the fixed instructions, and the end of the newest turn.
     marks = [b for m in second["messages"] for b in m["content"] if "cache_control" in b]
     assert marks == [second["messages"][-1]["content"][-1]] and "cache_control" in second["system"][0]
+
+
+def test_an_empty_reply_from_claude_says_how_it_ended(mock, monkeypatch):
+    only_thought = [e for e in said_by_claude("", "sig-2") if e.get("index") != 1]
+    replies = [said_by_claude("click 100 200\n", "sig-1"), only_thought, only_thought]
+    seen = mock(lambda r: sse(replies[min(len(seen), len(replies)) - 1]))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    brain = brain_for(get_provider("anthropic:claude-haiku-5-5", Config()))
+    result = asyncio.run(brain.run("open the video"))
+    assert result.status == "error" and len(seen) == 3
+    assert result.error == "the planner returned no text (the model stopped with end_turn)"
