@@ -63,9 +63,9 @@ import Testing
         return url
     }
 
-    func dmg(version: String, sig: String, id: String = "ai.freefall.app") throws -> URL {
+    func dmg(version: String, sig: String, id: String = "ai.freefall.app", appName: String = "Airborne.app") throws -> URL {
         let d = root.appendingPathComponent("dmg-\(version)-\(UUID().uuidString.prefix(4))")
-        try Self.makeApp(at: d.appendingPathComponent("Freefall.app"), version: version, sig: sig, id: id)
+        try Self.makeApp(at: d.appendingPathComponent(appName), version: version, sig: sig, id: id)
         return d
     }
 
@@ -101,7 +101,7 @@ import Testing
         #expect(UpdateInstall.trust(running: tampered, candidate: adhoc, manifestTeamID: nil) == .refuse(UpdateInstall.runningBroken))
         #expect(UpdateInstall.trust(running: tampered, candidate: team, manifestTeamID: "ABCDE12345")
             == .refuse(UpdateInstall.runningBroken))
-        #expect(UpdateInstall.runningBroken == "Your installed Freefall's signature does not verify; reinstall from the releases page.")
+        #expect(UpdateInstall.runningBroken == "Your installed Airborne's signature does not verify; reinstall from the releases page.")
     }
 
     // MARK: swap and rollback
@@ -171,7 +171,7 @@ import Testing
         let i = installer()
         let cases: [(URL, String, String)] = [
             (try dmg(version: "0.3.0", sig: "broken"), "0.3.0", "code signature is broken"),
-            (try dmg(version: "0.3.0", sig: "valid adhoc", id: "com.evil.app"), "0.3.0", "not Freefall"),
+            (try dmg(version: "0.3.0", sig: "valid adhoc", id: "com.evil.app"), "0.3.0", "not Airborne"),
             (try dmg(version: "0.2.5", sig: "valid adhoc"), "0.3.0", "not 0.3.0"),
             (try dmg(version: "0.1.0", sig: "valid adhoc"), "0.1.0", "older version"),
         ]
@@ -278,21 +278,35 @@ import Testing
         }
     }
 
-    @Test func symlinkedAppInTheImageIsRefused() throws {
+    @Test(arguments: UpdateInstaller.imageAppNames)
+    func symlinkedAppInTheImageIsRefused(name: String) throws {
         defer { cleanup() }
         try Self.makeApp(at: running, version: "0.2.0", sig: "valid adhoc")
-        let elsewhere = try Self.makeApp(at: root.appendingPathComponent("elsewhere/Freefall.app"), version: "0.3.0",
+        let elsewhere = try Self.makeApp(at: root.appendingPathComponent("elsewhere/\(name)"), version: "0.3.0",
                                          sig: "valid adhoc")
         let image = root.appendingPathComponent("dmg-link")
         try FileManager.default.createDirectory(at: image, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: image.appendingPathComponent("Freefall.app"),
+        try FileManager.default.createSymbolicLink(at: image.appendingPathComponent(name),
                                                    withDestinationURL: elsewhere)
         do {
             _ = try installer().stage(dmg: image, runningApp: running, expectedVersion: "0.3.0", manifestTeamID: nil)
-            Issue.record("a symlinked Freefall.app was staged")
+            Issue.record("a symlinked \(name) was staged")
         } catch let f as UpdateInstall.Failure {
             #expect(f.message.contains("a link or a file"), "\(f.message)")
         }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: apps.path) == ["Freefall.app"])
+    }
+
+    /// An image built before the rename holds Freefall.app: it still installs,
+    /// in place of the running app, under the running app's own name.
+    @Test func imageFromBeforeTheRenameStillInstalls() throws {
+        defer { cleanup() }
+        try Self.makeApp(at: running, version: "0.2.0", sig: "valid adhoc")
+        let i = installer()
+        let s = try i.stage(dmg: try dmg(version: "0.3.0", sig: "valid adhoc", appName: "Freefall.app"), runningApp: running,
+                            expectedVersion: "0.3.0", manifestTeamID: nil)
+        try i.install(s, runningApp: running)
+        #expect(version(running) == "0.3.0")
         #expect(try FileManager.default.contentsOfDirectory(atPath: apps.path) == ["Freefall.app"])
     }
 
