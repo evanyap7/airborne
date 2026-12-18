@@ -121,9 +121,6 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     public func start() async throws {
         wireMaskLog()
-        // Before the content is read: an app on the list that starts after
-        // this is left out by a new filter (neverTouchStale).
-        let seen = options.neverTouch.isEmpty ? [] : listedPIDs()
         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         // A just-launched app can take a moment to appear in the shareable
         // content. Wait for it; never fall back to the whole display, or the
@@ -184,7 +181,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             let screen = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me,
                                             neverTouch: options.neverTouch)
             filter = screen.filter
-            queue.sync { neverTouchSeen = seen.union(screen.hidden) }
+            queue.sync { neverTouchHidden = screen.hidden }
             followDrawLayer()
         case .refuse:
             throw Self.stoppedError  // handled above; never capture on refuse
@@ -280,8 +277,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         var full: DisplayGeometry
         var area: DisplayGeometry
         var filter: SCContentFilter?
-        /// Whole screen: the never-touch processes the new filter accounted for.
-        var seen: Set<pid_t>? = nil
+        /// Whole screen: the never-touch processes the new filter leaves out.
+        var hidden: Set<pid_t>? = nil
     }
 
     /// The bound app's on-screen normal windows (Quartz points). Replaceable in tests.
@@ -323,8 +320,6 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let self, let s = self.stream else { return done(nil) }
         let includeOwn = self.options.includeOwnWindows
         let neverTouch = self.options.neverTouch
-        // Before the content is read, as in start().
-        let seen = neverTouch.isEmpty ? [] : self.listedPIDs()
         Task {
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
                   let d = content.displays.first(where: { $0.displayID == dest }) else { return done(nil) }
@@ -337,7 +332,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             } catch {
                 return done(nil)
             }
-            done(DisplayMove(full: full, area: full, filter: screen.filter, seen: seen.union(screen.hidden)))
+            done(DisplayMove(full: full, area: full, filter: screen.filter, hidden: screen.hidden))
         }
     }
 
@@ -401,7 +396,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.fullDisplay = move.full
                 self.display = move.area
                 if let filter = move.filter { self.snapshotFilter = filter }
-                if let seen = move.seen { self.neverTouchSeen = seen }
+                if let hidden = move.hidden { self.neverTouchHidden = hidden }
                 self.filterGeneration &+= 1
                 self.regionSince = applied
                 self.gate.reset()
@@ -518,20 +513,29 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     lazy var listedPIDs: () -> Set<pid_t> = { [neverTouch = self.options.neverTouch] in
         Set(NSWorkspace.shared.runningApplications.filter { neverTouch.contains($0.bundleIdentifier) }.map(\.processIdentifier))
     }
-    /// The never-touch processes the filter on the stream accounted for:
-    /// those it leaves out, and those running when it was built. Capture queue.
-    var neverTouchSeen: Set<pid_t> = []
+    /// The processes with a window on screen now. Replaceable in tests.
+    var onScreenOwners: () -> Set<pid_t> = {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return [] }
+        return Set(info.compactMap { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value })
+    }
+    /// The never-touch processes the filter on the stream leaves out. Capture queue.
+    var neverTouchHidden: Set<pid_t> = []
 
-    /// Whole screen with a never-touch list: an app on it that started after
-    /// the filter was built is not left out of the frames yet. This frame is
-    /// dropped and the filter is set again on the same display; frames stay
-    /// dropped until the new one is live (a failed one is tried again).
-    /// Private mode shares one app only, so it needs no check. Capture queue.
+    /// Whole screen with a never-touch list: an app on it shows a window the
+    /// filter does not leave out (it started after the filter was built, or
+    /// was not in the shareable content yet when it was). This frame is
+    /// dropped and the filter is set again on the same display, at most once
+    /// a second; frames stay dropped until one leaves the app out (a failed
+    /// one is tried again). A listed app with no window on screen holds
+    /// nothing. Private mode shares one app only, so it needs no check.
+    /// Capture queue.
     func neverTouchStale() -> Bool {
         guard !options.neverTouch.isEmpty, options.mode == .screen, bound == nil else { return false }
-        guard !listedPIDs().isSubset(of: neverTouchSeen) else { return false }
-        if !regionPending, movingTo == nil {
-            moveScreen(to: fullDisplay.id, why: "an app on the never-touch list started")
+        let unhidden = listedPIDs().subtracting(neverTouchHidden)
+        guard !unhidden.isEmpty, !unhidden.isDisjoint(with: onScreenOwners()) else { return false }
+        if !regionPending, movingTo == nil, clock.now() - lastRegionCheck >= 1 {
+            moveScreen(to: fullDisplay.id, why: "an app on the never-touch list shows a window")
         }
         return true
     }
@@ -555,12 +559,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                     self.queue.async { c.resume(returning: (self.movingTo == nil ? self.fullDisplay.id : nil, self.filterGeneration)) }
                 }
                 guard let d = content.displays.first(where: { $0.displayID == shown }) else { return }
-                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid(),
-                                                neverTouch: neverTouch).filter
+                let screen = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid(),
+                                                neverTouch: neverTouch)
+                let filter = screen.filter
                 try? await s.updateContentFilter(filter)
                 self.queue.async {
                     if self.filterGeneration == generation {
                         self.snapshotFilter = filter  // quiet-stream snapshots see the same windows
+                        self.neverTouchHidden = screen.hidden  // and the never-touch check what it leaves out
                     } else if self.bound == nil, !self.regionPending {
                         self.moveScreen(to: self.movingTo ?? self.fullDisplay.id)  // it moved meanwhile: set the filter again
                     }

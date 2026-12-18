@@ -16,6 +16,8 @@ import Testing
     final class Running: @unchecked Sendable {
         var pids: Set<pid_t> = [201]
         var asked = 0
+        /// The processes with a window on screen now.
+        var shown: Set<pid_t> = [201, 305]
     }
 
     func screen(_ list: NeverTouch = list, running: Running) -> (ScreenCapturer, Box) {
@@ -32,7 +34,8 @@ import Testing
             running.asked += 1
             return running.pids
         }
-        c.neverTouchSeen = [201]  // what the filter on the stream accounted for
+        c.onScreenOwners = { running.shown }
+        c.neverTouchHidden = [201]  // what the filter on the stream leaves out
         c.retargetScreen = { dest, done in
             box.requests.append(dest)
             box.pending = done
@@ -57,14 +60,55 @@ import Testing
         #expect(box.frames.count == 1 && box.requests == [1])  // still dropped, asked once
 
         let done = try #require(box.pending)
-        done(ScreenCapturer.DisplayMove(full: Self.first, area: Self.first, filter: nil, seen: [201, 305]))
+        done(ScreenCapturer.DisplayMove(full: Self.first, area: Self.first, filter: nil, hidden: [201, 305]))
         drain(c)
         try frame(c)
-        #expect(box.frames.count == 2 && c.neverTouchSeen == [201, 305])
+        #expect(box.frames.count == 2 && c.neverTouchHidden == [201, 305])
 
         running.pids = [305]  // one quit: nothing new to leave out
         try frame(c)
         #expect(box.frames.count == 3 && box.requests == [1])
+    }
+
+    /// A just-started app can be missing from the shareable content when the
+    /// new filter is built (its window is not there yet): the filter cannot
+    /// leave it out, so frames stay held while its window shows, and the
+    /// filter is set again until one leaves it out.
+    @Test func aListedAppTheNewFilterCouldNotLeaveOutKeepsFramesHeld() throws {
+        let running = Running()
+        let (c, box) = screen(running: running)
+        running.pids = [201, 305]
+        try frame(c)
+        #expect(box.frames.isEmpty && box.requests == [1])
+
+        let done = try #require(box.pending)
+        done(ScreenCapturer.DisplayMove(full: Self.first, area: Self.first, filter: nil, hidden: [201]))
+        drain(c)
+        try frame(c)
+        try frame(c)
+        #expect(box.frames.isEmpty)  // its window still shows unfiltered
+        #expect(box.requests == [1, 1])  // set again, once a second at most
+
+        let again = try #require(box.pending)
+        again(ScreenCapturer.DisplayMove(full: Self.first, area: Self.first, filter: nil, hidden: [201, 305]))
+        drain(c)
+        try frame(c)
+        #expect(box.frames.count == 1 && box.requests == [1, 1])
+    }
+
+    /// A listed app with no window on screen shows nothing to leave out: frames
+    /// go on (none are held for an app that only runs), until a window shows.
+    @Test func aListedAppWithNoWindowOnScreenHoldsNoFrames() throws {
+        let running = Running()
+        let (c, box) = screen(running: running)
+        running.pids = [201, 305]
+        running.shown = [201]
+        try frame(c)
+        #expect(box.frames.count == 1 && box.requests.isEmpty)
+
+        running.shown = [201, 305]  // its window opened
+        try frame(c)
+        #expect(box.frames.count == 1 && box.requests == [1])
     }
 
     @Test func aFailedNewFilterKeepsDroppingFrames() throws {
