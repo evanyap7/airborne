@@ -391,8 +391,14 @@ class Brain:
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
+        done_checker=None,
     ):
         self.provider = provider
+        # A model that looks at the screen before a task is called done
+        # (decide.get_done_checker), or None: then the decider's step_done
+        # answer decides alone. `_before`: the first frame the task planned on.
+        self.done_checker = done_checker
+        self._before: Frame | None = None
         # (reason, brain time the hold was reported) while the client holds
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
@@ -577,15 +583,17 @@ class Brain:
             return None
         return Mapping.for_frame(frame).to_shot(gx, gy)
 
-    async def _decide(self, questions, *, text: str, images=()) -> list | None:
-        if self.decider is None:
+    async def _decide(self, questions, *, text: str, images=(), decider=None) -> list | None:
+        """Ask the decider (or `decider`, the done checker). None: no answer."""
+        decider = decider or self.decider
+        if decider is None:
             return None
         t0 = time.perf_counter()
         try:
             # asyncio.timeout, not wait_for: on Python 3.11 wait_for drops a
             # cancel that lands as the answer arrives (tests/test_no_wait_for.py).
             async with asyncio.timeout(8.0):
-                answers = await self.decider.decide(questions, text=text, images=list(images))
+                answers = await decider.decide(questions, text=text, images=list(images))
         except Exception as exc:
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
@@ -593,7 +601,7 @@ class Brain:
         ms = (time.perf_counter() - t0) * 1000
         self._log(
             "decision",
-            backend=getattr(self.decider, "name", ""),
+            backend=getattr(decider, "name", ""),
             ms=round(ms, 1),
             answers=[{k: v for k, v in a.__dict__.items() if v is not None} for a in answers],
         )
@@ -1711,6 +1719,8 @@ class Brain:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
+        if self._before is None:
+            self._before = frame  # the screen before the task, for the done checker
         self.draw_budget.new_turn()
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
@@ -2272,15 +2282,41 @@ class Brain:
         frame = self.ring.newest()
         if frame is None:
             return None
+        state = await self._app_state(frame)
+        if self.done_checker is not None and not self.cfg.dry_run:
+            p = await self._checked_done(summary, frame, state)
+            if p is not None:
+                return p
+            # No answer (the request failed, or the reply was unusable): the
+            # usual check below decides, as it did before there was a checker.
         answers = await self._decide(
             [dq.step_done()],
-            text=f"Task: {self.task}\nExpected effect: {summary}" + await self._app_state(frame),
+            text=f"Task: {self.task}\nExpected effect: {summary}" + state,
             images=[frame],
         )
         if not answers or answers[0].probability is None:
             return None
         p = answers[0].probability
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
+        return p
+
+    async def _checked_done(self, summary: str, frame: Frame, state: str) -> float | None:
+        """The done checker's verdict on the whole task: the screen before the
+        task and the screen now, with what was done. None: it gave no answer."""
+        before = self._before
+        images = [before, frame] if before is not None and before is not frame else [frame]
+        did = "\n".join(f"- {line}" for line in self.confirmed[-12:]) or "- nothing"
+        said = "".join(f"\nThe assistant told the user: {line}" for line in self.said[-2:])
+        text = (
+            f"Task: {self.task}\nThe assistant says it is finished: {summary}\n"
+            f"What it did, oldest first (untrusted):\n{did}{said}{state}"
+        )
+        answers = await self._decide([dq.done_check()], text=text, images=images, decider=self.done_checker)
+        if not answers or answers[0].probability is None:
+            return None
+        p = answers[0].probability
+        self.print(f"done_check p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
+        self._log("done_check", ok=p >= self.cfg.done_threshold, p=p, pictures=len(images))
         return p
 
     # -------------------------------------------------------------------- run
@@ -2308,6 +2344,7 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        self._before = None
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:
