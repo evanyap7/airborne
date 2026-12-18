@@ -65,6 +65,13 @@ public struct NeverTouch: Equatable, Sendable {
         store.set(bundleIDs, forKey: Self.defaultsKey)
     }
 
+    // MARK: Settings copy
+
+    public static let settingsNote = "Apps Airborne never sees or touches, such as your bank, password manager "
+        + "or work chat. Their windows are left out of every screenshot, their buttons and fields are never read, "
+        + "and Airborne refuses to click, type in or open them."
+    public static let settingsMacOnly = "Mac only: the Windows and Linux apps do not have this list yet."
+
     // MARK: Refusals
 
     /// The error code the brain reads (`x-client-errors`).

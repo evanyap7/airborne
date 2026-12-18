@@ -218,6 +218,15 @@ final class AppState: ObservableObject {
             captureChanged(oldValue != frontElements)
         }
     }
+    /// Apps Airborne never sees or acts in (Settings > Privacy > Never
+    /// touch), as bundle ids. Empty unless the person picks some. A change
+    /// takes effect on a fresh session.
+    @Published var neverTouch: NeverTouch {
+        didSet {
+            neverTouch.save(to: defaults)
+            captureChanged(oldValue != neverTouch)
+        }
+    }
     /// Drawings (Settings > General): the model may draw on screen, sees its
     /// own drawings in the frames (on by default, so it can check them), and
     /// the companion glides at this speed.
@@ -527,6 +536,7 @@ final class AppState: ObservableObject {
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         frontElements = d.object(forKey: "frontElements") as? Bool ?? false
+        neverTouch = NeverTouch.load(from: d)
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
@@ -670,6 +680,39 @@ final class AppState: ObservableObject {
             .filter { $0.activationPolicy == .regular && $0.processIdentifier != own }
             .compactMap(\.localizedName)
         return Array(Set(names)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    func addNeverTouch(_ bundleID: String) { neverTouch = neverTouch.adding(bundleID) }
+    func removeNeverTouch(_ bundleID: String) { neverTouch = neverTouch.removing(bundleID) }
+
+    /// A running app the never-touch picker can offer.
+    struct RunningApp: Equatable, Hashable {
+        var name: String
+        var bundleID: String?
+    }
+
+    /// Running apps with a window of their own, for the never-touch picker:
+    /// never Airborne itself, never one already listed, by name.
+    static func neverTouchChoices(running: [RunningApp], listed: NeverTouch, own: String?) -> [RunningApp] {
+        var seen = Set<String>()
+        return running.filter { app in
+            guard let id = app.bundleID, !listed.contains(id), id.lowercased() != own?.lowercased() else { return false }
+            return seen.insert(id.lowercased()).inserted
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    static func neverTouchChoices(listed: NeverTouch) -> [RunningApp] {
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            .map { RunningApp(name: $0.localizedName ?? $0.bundleIdentifier ?? "", bundleID: $0.bundleIdentifier) }
+        return neverTouchChoices(running: running, listed: listed, own: Bundle.main.bundleIdentifier)
+    }
+
+    /// The name to show for a listed bundle id: the installed app's, else the id.
+    static func appName(bundleID: String) -> String {
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first,
+           let name = running.localizedName { return name }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return bundleID }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
     }
 
     /// A capture change takes effect on a fresh session.
@@ -950,6 +993,7 @@ final class AppState: ObservableObject {
         cfg.ownShortcuts = [companion.talk, companion.open].compactMap { $0 }
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         cfg.frontElements = frontElements
+        cfg.capture.neverTouch = neverTouch
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.drawingsVisible = drawingsVisible
         overlay.drawing.setVisibleToModel(drawingsVisible)

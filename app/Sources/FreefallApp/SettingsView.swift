@@ -1,6 +1,8 @@
+import AppKit
 import FreefallClient
 import FreefallCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings: 700 x 520, sidebar + grouped forms.
 struct SettingsView: View {
@@ -279,6 +281,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            neverTouchSection
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
@@ -305,6 +308,42 @@ struct SettingsView: View {
                     mic.refresh()
                 }
             }
+        }
+    }
+
+    /// Never touch: apps Airborne never sees or acts in, picked from the
+    /// running apps or from Applications, kept as bundle ids.
+    var neverTouchSection: some View {
+        Section(header: FormHeader("Never touch")) {
+            Text(NeverTouch.settingsNote).font(T.callout).foregroundStyle(P.ink2)
+            ForEach(state.neverTouch.bundleIDs, id: \.self) { id in
+                LabeledContent(AppState.appName(bundleID: id)) {
+                    Button("Remove") { state.removeNeverTouch(id) }
+                }
+            }
+            Picker("Add an app", selection: Binding(get: { "" }, set: { id in
+                if !id.isEmpty { state.addNeverTouch(id) }
+            })) {
+                Text("Choose a running app").tag("")
+                ForEach(AppState.neverTouchChoices(listed: state.neverTouch), id: \.self) { app in
+                    Text(app.name).tag(app.bundleID ?? "")
+                }
+            }
+            Button("Choose from Applications") { pickNeverTouchApps() }
+            Text(NeverTouch.settingsMacOnly).font(T.callout).foregroundStyle(P.ink3)
+        }
+    }
+
+    func pickNeverTouchApps() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Never touch"
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls {
+            if let id = Bundle(url: url)?.bundleIdentifier { state.addNeverTouch(id) }
         }
     }
 
