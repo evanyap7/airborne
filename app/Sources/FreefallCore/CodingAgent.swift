@@ -96,12 +96,57 @@ public enum CodingAgent {
         return Folder(name: (clean as NSString).lastPathComponent, path: clean)
     }
 
+    // MARK: Never-touch apps
+
+    /// The places that belong to the apps on the never-touch list (Settings >
+    /// Privacy): each app's bundle and its own data folder
+    /// (~/Library/Containers/<bundle id>). The coding agent never works in
+    /// one, and is never one of them. `bundlePath`: where an app is
+    /// installed, nil when it is not.
+    public static func neverTouchPlaces(_ list: NeverTouch, home: String,
+                                        bundlePath: (String) -> String?) -> [String] {
+        list.bundleIDs.flatMap { id in
+            [bundlePath(id), (home as NSString).appendingPathComponent("Library/Containers/\(id)")].compactMap { $0 }
+        }
+    }
+
+    /// `path` is one of `places` or lies inside one (whole path parts only:
+    /// /Applications/Mail.app is not inside /Applications/Mai).
+    public static func inside(_ path: String, _ places: [String]) -> Bool {
+        let parts = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
+        return places.contains { place in
+            let root = URL(fileURLWithPath: place).standardizedFileURL.pathComponents
+            return root.count > 1 && parts.count >= root.count && Array(parts.prefix(root.count)) == root
+        }
+    }
+
+    /// Why this folder is not handed to the agent, or nil.
+    public static func problem(folder: Folder, neverTouch places: [String]) -> String? {
+        inside(folder.path, places)
+            ? "Left out: it belongs to an app on your never-touch list (Settings > Privacy)." : nil
+    }
+
+    /// Why this command will not run, also when its program lies inside an
+    /// app on the never-touch list, or nil.
+    public static func problem(command: String, neverTouch places: [String]) -> String? {
+        if let why = problem(command: command) { return why }
+        if let program = arguments(command)?.first, program.hasPrefix("/") || program.hasPrefix("~"),
+           inside((program as NSString).expandingTildeInPath, places) {
+            return "That program belongs to an app on your never-touch list (Settings > Privacy)."
+        }
+        return nil
+    }
+
     /// Arguments for the brain the app starts: nothing while off, or while
     /// the command is refused (the brain then keeps handing off off), else
     /// `--handoff` and the settings as JSON with sorted keys, so the same
-    /// settings always give the same argument.
-    public static func serveArguments(enabled: Bool, folders: [Folder], command: String) -> [String] {
-        guard enabled, problem(command: command) == nil, let args = arguments(command) else { return [] }
+    /// settings always give the same argument. A folder that belongs to a
+    /// never-touch app (`neverTouch`, from `neverTouchPlaces`) is left out,
+    /// so the brain cannot pick it by name.
+    public static func serveArguments(enabled: Bool, folders: [Folder], command: String,
+                                      neverTouch places: [String] = []) -> [String] {
+        guard enabled, problem(command: command, neverTouch: places) == nil, let args = arguments(command) else { return [] }
+        let folders = folders.filter { problem(folder: $0, neverTouch: places) == nil }
         struct Payload: Encodable {
             let enabled: Bool
             let folders: [Folder]

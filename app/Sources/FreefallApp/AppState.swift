@@ -238,6 +238,8 @@ final class AppState: ObservableObject {
         didSet {
             neverTouch.save(to: defaults)
             captureChanged(oldValue != neverTouch)
+            // The coding agent's folders leave out the listed apps' own.
+            if neverTouch != oldValue && codingAgentOn { applyBrainSettings() }
         }
     }
     /// Drawings (Settings > General): the model may draw on screen, sees its
@@ -709,7 +711,16 @@ final class AppState: ObservableObject {
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
     var brainArguments: [String] {
         BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
-            + CodingAgent.serveArguments(enabled: codingAgentOn, folders: codingAgentFolders, command: codingAgentCommand)
+            + CodingAgent.serveArguments(enabled: codingAgentOn, folders: codingAgentFolders, command: codingAgentCommand,
+                                         neverTouch: codingAgentNeverTouch)
+    }
+
+    /// The bundles and data folders of the never-touch apps: the coding agent
+    /// never works in one (CodingAgent.neverTouchPlaces).
+    var codingAgentNeverTouch: [String] {
+        CodingAgent.neverTouchPlaces(neverTouch, home: NSHomeDirectory()) { id in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.resolvingSymlinksInPath().path
+        }
     }
 
     /// What the connected brain says about its speech-to-text

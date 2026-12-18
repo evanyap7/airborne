@@ -136,6 +136,30 @@ import Testing
         #expect(refused(dry.execute(.open(target: "Bank"), mapping: Self.map)))
     }
 
+    /// Instant commands run with no model, but their lines reach this
+    /// executor like any other (src/freefall/instant.py): with the bank app
+    /// in front, or named, each one is refused before anything is posted.
+    @Test func instantCommandLinesAreRefusedInANeverTouchApp() throws {
+        let lines = ["press cmd+shift+t", "press cmd+up", "press cmd+0", "press cmd+n", "press cmd+[",
+                     "press control+tab", "press cmd+=", "scroll 756 491 0 360", #"type "hello""#, #"open "Bank""#]
+        for mode in [InputMode.background, .drive, .dryRun] {
+            let (ex, poster, world) = executor(mode)
+            world.front = Self.bank
+            for line in lines {
+                guard case .command(let cmd)? = CommandParser.parse(line, width: 1512, height: 982)?.result else {
+                    Issue.record("\(line) did not parse")
+                    continue
+                }
+                #expect(refused(ex.execute(cmd, mapping: Self.map)), "\(mode) \(line)")
+            }
+            #expect(poster.log.isEmpty && ex.postedCount == 0 && world.opened.isEmpty, "\(mode)")
+        }
+        // "switch to Bank" with another app in front: the open itself is refused.
+        let (ex, _, world) = executor()
+        #expect(refused(ex.execute(.open(target: "Bank"), mapping: Self.map)))
+        #expect(world.opened.isEmpty)
+    }
+
     @Test func elementCommandsInANeverTouchAppAreRefused() {
         let (ex, poster, world) = executor()
         ex.frontElements = true

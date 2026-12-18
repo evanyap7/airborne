@@ -273,6 +273,9 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(f.name).font(T.body)
                             Text(f.path).font(T.caption).foregroundStyle(P.ink3).lineLimit(1).truncationMode(.middle)
+                            if let why = CodingAgent.problem(folder: f, neverTouch: state.codingAgentNeverTouch) {
+                                Text(why).font(T.caption).foregroundStyle(P.cutaway)
+                            }
                         }
                         Spacer()
                         Button("Remove") { state.removeCodingAgentFolder(path: f.path) }
@@ -287,7 +290,7 @@ struct SettingsView: View {
                     .font(T.mono)
                     .onSubmit { saveAgentCommand() }
                     .accessibilityLabel("Coding agent command")
-                if let problem = CodingAgent.problem(command: agentCommand) {
+                if let problem = CodingAgent.problem(command: agentCommand, neverTouch: state.codingAgentNeverTouch) {
                     Text(problem).font(T.callout).foregroundStyle(P.cutaway)
                 }
                 HStack {

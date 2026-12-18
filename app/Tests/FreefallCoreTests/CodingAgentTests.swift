@@ -59,4 +59,37 @@ import Testing
         #expect(CodingAgent.serveArguments(enabled: true, folders: folders, command: "claude --yolo") == [])
         #expect(CodingAgent.serveArguments(enabled: true, folders: folders, command: "bash -c x") == [])
     }
+
+    // MARK: Never-touch apps
+
+    /// An app on the never-touch list is off limits to the coding agent too:
+    /// its bundle and its own data folder are never handed to the brain as a
+    /// project, and a program inside its bundle is never run.
+    @Test func neverTouchAppsAreNeverACodingAgentsFolderOrProgram() throws {
+        let list = NeverTouch(["com.example.bank", "com.example.notinstalled"])
+        let places = CodingAgent.neverTouchPlaces(list, home: "/Users/me") { id in
+            id == "com.example.bank" ? "/Applications/Bank.app" : nil
+        }
+        #expect(places == ["/Applications/Bank.app", "/Users/me/Library/Containers/com.example.bank",
+                           "/Users/me/Library/Containers/com.example.notinstalled"])
+        let folders = [
+            CodingAgent.Folder(name: "airborne", path: "/Users/me/airborne"),
+            CodingAgent.Folder(name: "Bank.app", path: "/Applications/Bank.app"),
+            CodingAgent.Folder(name: "Resources", path: "/Applications/Bank.app/Contents/Resources/"),
+            CodingAgent.Folder(name: "Data", path: "/Users/me/Library/Containers/com.example.bank/Data"),
+            CodingAgent.Folder(name: "Banking", path: "/Applications/Bank.apps"),  // a name that only starts the same
+        ]
+        #expect(folders.map { CodingAgent.problem(folder: $0, neverTouch: places) != nil } == [false, true, true, true, false])
+        let args = CodingAgent.serveArguments(enabled: true, folders: folders, command: "claude -p", neverTouch: places)
+        let json = try #require(try JSONSerialization.jsonObject(with: Data(args[1].utf8)) as? [String: Any])
+        let sent = (json["folders"] as? [[String: String]])?.map { $0["name"] ?? "" }
+        #expect(sent == ["airborne", "Banking"])
+        // A program inside a listed app's bundle: handing off stays off.
+        let inBundle = "/Applications/Bank.app/Contents/MacOS/agent -p"
+        #expect(CodingAgent.problem(command: inBundle, neverTouch: places)?.contains("never-touch") == true)
+        #expect(CodingAgent.serveArguments(enabled: true, folders: folders, command: inBundle, neverTouch: places) == [])
+        // An empty list changes nothing.
+        #expect(CodingAgent.serveArguments(enabled: true, folders: folders, command: "claude -p", neverTouch: [])
+            == CodingAgent.serveArguments(enabled: true, folders: folders, command: "claude -p"))
+    }
 }
