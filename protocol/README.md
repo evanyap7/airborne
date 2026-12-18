@@ -79,9 +79,17 @@ sorts what it hears with fixed rules, no model call (`src/freefall/steer.py`):
   first audio arrived; for text, when it arrived. An approval that opened
   after that, or one shown for under 0.5 s, is never answered by it. Only
   filler ("maybe", "yes no") leaves the approval open.
+- Words with a meaning of their own are never a correction. "Save that as
+  <name>" saves the last task as a routine while it is offered (only when no
+  task runs, as a task started since ends the offer). A saved routine ("run
+  <name>", "do my <name>"), a coding agent request ("ask Claude Code to ...")
+  and an instant command ("scroll down", "switch to Notes") join the task list
+  and run after the task, as they would on their own: the routine replays and
+  the instant command runs with no model.
 - A request that starts with also, and then, after that, `next,` or when you
   are done joins the task list (`task.updated` state `queued`) and runs after
-  the task. A stop drops it.
+  the task, sorted like a new request (so "and then do my Monday report"
+  replays the routine). A stop drops it.
 - Anything else corrects the running task. Lines of the old plan that have
   not run never run (an approval one waits for closes unanswered), lines that
   ran stay done, and the planner plans again from the newest frame.
