@@ -283,8 +283,10 @@ def check_command(command) -> str | None:
         return f"The coding agent command runs {program}, a shell. Name the agent itself in {WHERE}."
     for arg in command[1:]:
         low = arg.lower()
-        flag, _, value = low.partition("=")
-        if flag in SKIP_FLAGS or low in SKIP_VALUES or value in SKIP_VALUES:
+        flag = low.partition("=")[0]
+        # A value anywhere in the argument: `-c sandbox_mode="danger-full-access"`,
+        # a `--settings` JSON with "defaultMode": "bypassPermissions".
+        if flag in SKIP_FLAGS or any(value in low for value in SKIP_VALUES):
             return f"The coding agent command turns off its permission checks ({arg}). Remove it in {WHERE}."
     return None
 

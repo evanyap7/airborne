@@ -80,10 +80,10 @@ public enum CodingAgent {
         if shells.contains(name) { return "Name the agent itself, not a shell (\(name))." }
         for arg in args.dropFirst() {
             let low = arg.lowercased()
-            let parts = low.split(separator: "=", maxSplits: 1).map(String.init)
-            let flag = parts.first ?? low
-            let value = parts.count > 1 ? parts[1] : ""
-            if skipFlags.contains(flag) || skipValues.contains(low) || skipValues.contains(value) {
+            let flag = low.split(separator: "=", maxSplits: 1).first.map(String.init) ?? low
+            // A value anywhere in the argument: `-c sandbox_mode="danger-full-access"`,
+            // a `--settings` JSON with "defaultMode": "bypassPermissions".
+            if skipFlags.contains(flag) || skipValues.contains(where: { low.contains($0) }) {
                 return "Remove \(arg): it turns off the agent's permission checks."
             }
         }

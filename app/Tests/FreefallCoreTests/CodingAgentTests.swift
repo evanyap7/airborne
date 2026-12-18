@@ -28,6 +28,8 @@ import Testing
         for bad in ["claude -p --dangerously-skip-permissions", "claude -p --permission-mode bypassPermissions",
                     "claude -p --permission-mode=bypassPermissions", "codex exec --yolo",
                     "codex exec --dangerously-bypass-approvals-and-sandbox", "codex exec -s danger-full-access",
+                    #"codex exec -c 'sandbox_mode="danger-full-access"'"#,
+                    #"claude -p --settings '{"permissions":{"defaultMode":"bypassPermissions"}}'"#,
                     "sh -c claude", "/bin/zsh -c 'claude -p'", "env claude -p", "", "   ", "claude 'open"] {
             #expect(CodingAgent.problem(command: bad) != nil, "\(bad)")
         }

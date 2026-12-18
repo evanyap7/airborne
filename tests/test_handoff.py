@@ -211,6 +211,9 @@ def test_settings_from_the_command_line_are_json():
         ("codex", "exec", "--dangerously-bypass-approvals-and-sandbox"),
         ("codex", "exec", "--yolo"),
         ("codex", "exec", "--sandbox", "danger-full-access"),
+        # Quoted or nested values ("-c" config, a settings JSON) are caught too.
+        ("codex", "exec", "-c", 'sandbox_mode="danger-full-access"'),
+        ("claude", "-p", "--settings", '{"permissions": {"defaultMode": "bypassPermissions"}}'),
         ("/bin/sh", "-c", "claude -p"),
         ("bash", "-c", "claude"),
         ("env", "claude", "-p"),
