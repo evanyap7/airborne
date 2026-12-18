@@ -95,3 +95,21 @@ private func voiceState(_ name: String) -> AppState {
     try? await Task.sleep(nanoseconds: 50_000_000)
     #expect(asked == 0)  // only the app delegate starts it
 }
+
+@MainActor @Test func aCheckStillRunningWhenTheVoiceChangesNeverShowsItsAnswer() async {
+    let s = voiceState("check-stale")
+    s.voiceOn = true
+    s.voiceEngine = .voicestudio
+    var release = false
+    s.runVoiceCheck = { _, _ in
+        while !release { try? await Task.sleep(nanoseconds: 5_000_000) }
+        return VoiceCheck.Result(ok: true, message: "Ready. Replies start in 0.4 s.", firstAudio: 0.4)
+    }
+    s.checkVoice()
+    #expect(s.voiceCheck == .checking)
+    s.voiceName = "kokoro:af_heart"  // another voice while the old one is checked
+    #expect(s.voiceCheck == nil)
+    release = true
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    #expect(s.voiceCheck == nil)  // the answer was about the old voice
+}

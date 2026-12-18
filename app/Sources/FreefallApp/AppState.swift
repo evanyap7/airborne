@@ -410,13 +410,17 @@ final class AppState: ObservableObject {
         guard voiceCheck != .checking else { return }
         let voice = voiceName.isEmpty ? SpeechSettings.voiceStudioDefaultVoice : voiceName
         voiceCheck = .checking
-        let run = runVoiceCheck, rate = voiceRate
+        voiceCheckRun += 1
+        let run = runVoiceCheck, rate = voiceRate, id = voiceCheckRun
         Task { @MainActor [weak self] in
             let result = await run(voice, rate)
-            self?.voiceCheck = .done(result)
-            if result.firstAudio != nil { self?.voiceWarmer.used() }  // the check loaded the voice
+            // The voice changed while it ran: its answer is about the old one.
+            guard let self, self.voiceCheckRun == id, self.voiceCheck == .checking else { return }
+            self.voiceCheck = .done(result)
+            if result.firstAudio != nil { self.voiceWarmer.used() }  // the check loaded the voice
         }
     }
+    private var voiceCheckRun = 0
 
     /// The user started talking or typing: every voice goes quiet at once,
     /// the session's and Play a test reply's.
