@@ -487,6 +487,7 @@
         "title": {"type": "string"},
         "notes": {"oneOf": [{"type": "array", "items": {"type": "string"}}, {"type": "string"}]},
         "routine": {"$ref": "#/$defs/RoutinePlan", "description": "A candidate for the user to review and explicitly save, only on successful user tasks."},
+        "save_as": {"type": "string", "minLength": 1, "maxLength": 80, "description": "Only with routine, to a client that advertised routines: right after this task the user said or typed save that as <name>. Save routine under this name in the client's own routines. No task started for those words."},
         "origin": {"enum": ["user", "model"], "description": "user: typed, spoken or re-activated in the app; model: added by the model, delegated by the Live model or started by an MCP client; re-activation keeps the origin. Memory keeps only user tasks."},
         "cost": {"$ref": "#/$defs/TaskCost", "description": "Optional. What this task's model turns cost, on the update that ends a task that called a model."},
         "today": {"$ref": "#/$defs/DayCost", "description": "Optional, sent with cost on the update that ends the task, and not again: today's running total, this task included."}

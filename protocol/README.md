@@ -106,7 +106,16 @@ field values or raw typing commands belong in a routine. A single left click
 can become a press on the named element under it. For other gestures the
 element, when known, is only a hint for the planner.
 
-The user can type or say `run <name>` in the same target app. An explicit Run
+Right after that task, the user can say or type `save that as <name>`. The
+brain then sends that task's `task.updated` again with the same `routine` and
+`save_as: "<name>"`, and starts no task for those words. The client saves the
+plan under that name in its own file and sends `routines.set` again. Without
+a candidate from the task just before (none, another task started since, or
+more than five minutes passed), the words are an ordinary request. Only a
+client that advertised `routines` gets `save_as`.
+
+The user can type or say `run <name>`, `do <name>` or `do my <name>` in the
+same target app. An explicit Run
 button sets `input.text.append.routine_only` to reject a missing routine
 instead of treating the stale name as a new request. A unique,
 enabled target in the current table goes through normal safety checks,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from ..brain.loop import RunResult
 from ..clock import ActionTiming
 from ..tasks.routines import Routine, RoutineError
@@ -13,6 +15,28 @@ def _key(name: str) -> str:
 
 
 MAX_ROUTINES = 32
+MAX_NAME_CHARS = 80
+# "Save that as <name>" right after a task: how long that task stays the one
+# saved. Another task started in between always ends it sooner.
+OFFER_TTL_S = 5 * 60
+RUN_VERBS = ("run", "do")
+_SAVE = re.compile(
+    r"save\s+(?:that|this|it)(?:\s+routine)?\s+as\s+(?:a\s+routine\s+(?:called|named)\s+)?(?P<name>.+)",
+    re.IGNORECASE | re.DOTALL,
+)
+_QUOTES = "'\"\u2018\u2019\u201c\u201d"
+
+
+def save_name(text: str) -> str | None:
+    """The name in "save that as Monday report" (also "save this as", "save it
+    as a routine called"), or None. Speech often adds a final period."""
+    found = _SAVE.fullmatch(text.strip())
+    if not found:
+        return None
+    name = " ".join(found["name"].strip(_QUOTES + ".!? \t\r\n").split())
+    if not _key(name) or len(name) > MAX_NAME_CHARS or not name.isprintable():
+        return None
+    return name
 
 
 def catalog(data: dict) -> dict[str, Routine]:
@@ -30,8 +54,8 @@ def catalog(data: dict) -> dict[str, Routine]:
         name = row["name"]
         if not isinstance(name, str) or not name.isprintable() or not _key(name):
             raise RoutineError(f"{where}: the name must be printable text with at least one word")
-        if len(name) > 80:
-            raise RoutineError(f"{where}: the name is {len(name)} characters; at most 80")
+        if len(name) > MAX_NAME_CHARS:
+            raise RoutineError(f"{where}: the name is {len(name)} characters; at most {MAX_NAME_CHARS}")
         key = _key(name)
         if key in first:
             raise RoutineError(f"{where} ({name!r}): the name is already used by routine {first[key]}")
@@ -41,13 +65,19 @@ def catalog(data: dict) -> dict[str, Routine]:
 
 
 def match(routines: dict[str, Routine], text: str, *, exact: bool = False) -> Routine | None:
+    """`run <name>`, `do <name>` or `do my <name>`. exact (the Run button):
+    only `run <name>`, with the name exactly as saved."""
     verb, _, name = _key(text).partition(" ")
-    if verb != "run":
+    if exact:
+        return routines.get(name) if verb == "run" else None
+    if verb not in RUN_VERBS:
         return None
     # Speech transcription often adds a final period. Prefer the exact name.
-    if exact or name in routines:
-        return routines.get(name)
-    return routines.get(name.removesuffix("."))
+    for spoken in (name, name.removesuffix(".")):
+        for candidate in (spoken, spoken.removeprefix("my ")):
+            if candidate in routines:
+                return routines[candidate]
+    return None
 
 
 async def replay(brain, routine: Routine) -> RunResult | None:

@@ -408,6 +408,9 @@ class Session:
         self.memory = ""
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
+        # (task id, candidate, brain clock) of the user's task that just
+        # finished with a routine candidate: "save that as <name>" saves it.
+        self.routine_offer = None
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
@@ -1339,6 +1342,9 @@ class Session:
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
+        if user and key is None and provider is None and (saved := await self.save_routine(text)) is not None:
+            return saved
+        self.routine_offer = None  # a new task: "save that" no longer means the one before
         ran = None
         if user:
             if key is None and self.paused and is_continue(text):
@@ -1406,6 +1412,28 @@ class Session:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
+
+    async def save_routine(self, text):
+        """Right after a user task that finished with a routine candidate,
+        "save that as <name>" sends that task again with the candidate and the
+        name (task.updated save_as), so the app saves it in its own file. No
+        task starts and nothing reaches the planner. None when the words are
+        not that, or there is nothing to save: then they are a request. The
+        offer is used up either way (start ends it for any other text)."""
+        name = routines.save_name(text)
+        offer, self.routine_offer = self.routine_offer, None
+        if name is None or offer is None or "routines" not in self.capabilities:
+            return None
+        task_id, candidate, at = offer
+        t = self.tasks.get(task_id)
+        if t is None or self.clock.now() - at > routines.OFFER_TTL_S:
+            return None
+        async with self._publish_lock:
+            data = self.describe(t)
+            if data["state"] != "done":
+                return None
+            await self.emit("task.updated", **data, routine=candidate.payload(), save_as=name)
+        return data
 
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds
@@ -1578,6 +1606,8 @@ class Session:
         self.current = None
         self.follow_up(b, t)
         self.settle_cost(t.id)
+        if candidate is not None:
+            self.routine_offer = (t.id, candidate, self.clock.now())
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
         self.start_queued()
