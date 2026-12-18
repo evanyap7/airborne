@@ -29,7 +29,7 @@ echo "== self-test output: $OUT"
 echo "== mount $DMG (read-only)"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$DMG"
 trap 'hdiutil detach -quiet "$MNT" 2>/dev/null || hdiutil detach -quiet -force "$MNT" 2>/dev/null || true' EXIT INT TERM
-APP="$MNT/Freefall.app"
+APP="$MNT/Airborne.app"
 PY="$APP/Contents/Resources/brain/python/bin/python3"
 [ -x "$PY" ] || fail "no bundled brain at $PY"
 codesign --verify --strict --deep "$APP" || fail "the app's signature does not verify"
@@ -72,10 +72,10 @@ if env -i PATH="$CLEAN_PATH" /bin/sh -c 'command -v python3 || command -v python
 fi
 echo "   none"
 
-echo "== Freefall --self-test (onboarding > Demo model > disclosure > dry run)"
+echo "== Airborne --self-test (onboarding > Demo model > disclosure > dry run)"
 START=$(date +%s)
 env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH="$CLEAN_PATH" \
-  "$APP/Contents/MacOS/Freefall" --self-test "$OUT" >"$OUT/self-test.out" 2>"$OUT/self-test.err" || true
+  "$APP/Contents/MacOS/Airborne" --self-test "$OUT" >"$OUT/self-test.out" 2>"$OUT/self-test.err" || true
 END=$(date +%s)
 [ -f "$OUT/result.json" ] || { cat "$OUT/self-test.err" >&2; fail "the self-test wrote no result"; }
 
@@ -109,7 +109,7 @@ LOGGED="${LOGGED%% (Python *}"
 [ "$GATE" = "true" ] || fail "something connected before the disclosure was accepted"
 [ "$BUNDLED" = "true" ] && [ "$(resolve "$EXE")" = "$PY_R" ] || fail "the app did not start its bundled brain"
 case "$LINE" in
-  "brain python: "*" (Python "*", bundled in Freefall.app)") ;;
+  "brain python: "*" (Python "*", bundled in Airborne.app)") ;;
   *) fail "the brain's startup log does not name the bundled interpreter" ;;
 esac
 [ "$(resolve "$LOGGED")" = "$PY_R" ] || fail "the brain's startup log names another interpreter: $LOGGED"

@@ -55,8 +55,8 @@ make_app() {  # make_app DIR VERSION
 
 # ------------------------------------------------------------------ fixtures
 make_app "$APP" 0.2.0
-make_app "$W/v3/Freefall.app" 0.3.0
-/usr/bin/hdiutil create -quiet -volname Freefall -srcfolder "$W/v3" -format UDZO -ov "$W/Freefall-macOS.dmg"
+make_app "$W/v3/Airborne.app" 0.3.0
+/usr/bin/hdiutil create -quiet -volname Airborne -srcfolder "$W/v3" -format UDZO -ov "$W/Freefall-macOS.dmg"
 "$PY" -I "$FAKE" keygen --private "$W/key.b64" --public "$W/keys.json"
 "$PY" -I "$FAKE" release --dir "$W/feed" --version 0.3.0 --asset "macos-arm64=$W/Freefall-macOS.dmg" --key "$W/key.b64" >/dev/null
 REL="$W/feed/v0.3.0"
@@ -84,7 +84,7 @@ refused() {  # refused NAME WORDS: install must fail with WORDS and change nothi
 # ------------------------------------------------------------- tamper cases
 cp "$REL/freefall-update.json.sig" "$W/good.sig"
 "$PY" -I -c 'import base64,sys; sys.stdout.write(base64.b64encode(bytes(64)).decode())' > "$REL/freefall-update.json.sig"
-refused "bad signature" "not signed by Freefall"
+refused "bad signature" "not signed by Airborne"
 cp "$W/good.sig" "$REL/freefall-update.json.sig"
 
 cp "$REL/Freefall-macOS.dmg" "$W/good.dmg"

@@ -43,7 +43,7 @@ def main(mock_dir, shots_dir, out_dir):
         canvas.paste(right, (left.width + 40, 40))
         d = ImageDraw.Draw(canvas)
         d.text((20, 14), f"{name}: design mock", fill=(90, 96, 108))
-        d.text((left.width + 40, 14), "Freefall build (real capture)", fill=(90, 96, 108))
+        d.text((left.width + 40, 14), "Airborne build (real capture)", fill=(90, 96, 108))
         canvas.save(out / f"compare-{name}.png")
         print(out / f"compare-{name}.png")
 
