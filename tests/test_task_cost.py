@@ -175,3 +175,28 @@ def test_a_task_stopped_part_way_still_counts_the_turns_it_ran(monkeypatch, tmp_
     stopped = asyncio.run(main())
     assert stopped["state"] == "stopped" and stopped["cost"]["tokens_in"] == 4100
     assert stopped["today"] == dict(usd=pytest.approx((4100 * 0.10 + 160 * 0.50) / 1e6), tasks=1, unpriced_tokens=0)
+
+
+def test_an_open_that_falls_to_the_planner_counts_the_planners_turns(monkeypatch, tmp_path):
+    # "open the first result" is an instant command; when the client finds no
+    # app by that name, the planner looks at the screen: its turns are paid.
+    as_brain_host(monkeypatch, "macos")
+    planner(monkeypatch, [(['done "opened it"'], (4100, 160, None, None))])
+
+    async def main():
+        async with client("background", decider="fake") as (ws, s):
+            s.cfg.provider = HAIKU
+            s.spend_tally = SpendTally(tmp_path / "spend.json", today=lambda: "2026-12-19")
+            await send(ws, "input.text.append", text="Open the first result")
+            async with asyncio.timeout(5):
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event["type"] == "computer.commands":
+                        result = dict(cmd_id=event["data"]["cmds"][0]["cmd_id"], at=1, ok=False, error="open_not_found")
+                        await send(ws, "computer.command.results", results=[result])
+                        break
+            return await finished(ws)
+
+    done = asyncio.run(main())
+    assert done["state"] == "done" and done["cost"]["tokens_in"] == 4100
+    assert done["today"] == dict(usd=pytest.approx((4100 * 0.10 + 160 * 0.50) / 1e6), tasks=1, unpriced_tokens=0)

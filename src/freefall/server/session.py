@@ -1697,6 +1697,7 @@ class Session:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
         if planner:
+            planner.cost = self.costs[t.id] = Spend()  # its turns are paid: plan() settles them
             return await self.plan(planner, t)
         self.tasks.done(t.id)
         self.current = None
