@@ -720,13 +720,20 @@ public final class Executor {
     func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
         guard !text.isEmpty else { return nil }
         let before = field.isSecure ? "" : (field.readValue() ?? "")
+        // All of it selected (a click into an address bar, `selectWhole`):
+        // the same words again leave the value as it was, and that is done.
+        let whole = !before.isEmpty && field.readRange() == NSRange(location: 0, length: before.utf16.count)
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
         if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text) {
             if field.isSecure {
                 return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
             }
-            if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) {
+            let replaced = Self.normalizeAXText(text)
+            if let after = waitForAXValue(field, matching: {
+                Self.didAXInsert(text, before: before, after: $0, requireCountIncrease: false)
+                    || (whole && Self.normalizeAXText($0) == replaced)
+            }) {
                 var obs = field.summary()
                 obs["value"] = after
                 return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)

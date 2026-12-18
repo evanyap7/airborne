@@ -56,6 +56,19 @@ import Testing
         #expect(out.ok && input.value == "paper kites")
     }
 
+    @Test func typingWhatTheSelectedFieldAlreadyHoldsIsNotWrittenTwice() throws {
+        // A search box that still shows "paper kites", searched for again:
+        // the selection is replaced by the same words, so the value does not
+        // change, and that must not count as a failed write and be appended.
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        ex.axTypeSettleTimeout = 0
+        let input = Field()
+        input.value = "paper kites"
+        #expect(Executor.selectWhole(input.field()))
+        let out = try #require(ex.axType("paper kites", field: input.field(), planned: []))
+        #expect(out.ok && input.value == "paper kites")
+    }
+
     @Test func withoutTheSelectionTheSearchLandsBesideTheOldAddress() throws {
         // What happened before: AX focus only.
         let ex = Executor(mode: .background, poster: RecordingPoster())
