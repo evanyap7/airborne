@@ -696,6 +696,12 @@ public struct DayCost: Codable, Equatable, Sendable {
     }
 }
 
+/// `routines.set`: every routine the app keeps, replacing the session's.
+public struct RoutinesSet: Codable, Equatable, Sendable {
+    public var routines: [NamedRoutine]
+    public init(routines: [NamedRoutine]) { self.routines = routines }
+}
+
 public struct TaskUpdated: Codable, Equatable, Sendable {
     public var routine: RoutinePlan? = nil
     /// The user said "save that as <name>" right after this task: save
@@ -786,6 +792,8 @@ public enum Freefall {
     /// Added by a client that shares the whole screen with no app chosen and
     /// sends `ax.elements` for the app in front (what its own windows show).
     public static let frontElementsCapability = "ax.elements.front"
+    /// Added by a client that keeps saved routines and sends `routines.set`.
+    public static let routinesCapability = "routines"
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = [
         "scroll down", "next tab", "zoom in", "open Safari", "switch to Spotify", "reopen closed tab", "again",

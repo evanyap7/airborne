@@ -87,6 +87,9 @@ public struct SessionConfig {
     /// on by default). Full-screen capture only: Private mode frames never
     /// hold the drawing layer.
     public var drawingsVisible = true
+    /// The app keeps saved routines on this Mac and supplies them
+    /// (`routines`, protocol/README.md). Off for freefall-client.
+    public var routines = false
     public init() {}
 }
 
@@ -222,6 +225,8 @@ public final class ClientSession {
     /// started, proved it holds the owner token. Until then nothing leaves
     /// this client but session.create, and nothing the brain sends runs.
     var brainVerified = false
+    /// The brain said in session.created that it takes `routines.set`.
+    public private(set) var routinesAccepted = false
     /// The owner proof the brain must send back (nil: no owner token, any brain).
     var expectedBrainProof: String?
     /// Events, frames, audio and state may go to the brain, and its events
@@ -303,6 +308,7 @@ public final class ClientSession {
     var capabilities: [String] {
         var c = Freefall.capabilities
         if config.sharesFrontElements { c.append(Freefall.frontElementsCapability) }
+        if config.routines { c.append(Freefall.routinesCapability) }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -661,6 +667,25 @@ public final class ClientSession {
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
+
+    /// Every saved routine, replacing what the brain held for this session
+    /// (an empty list clears them). False, and nothing sent, unless the
+    /// brain said in session.created that it takes them.
+    @discardableResult
+    public func setRoutines(_ routines: [NamedRoutine]) -> Bool {
+        guard routinesAccepted else { return false }
+        send(EventType.routinesSet, RoutinesSet(routines: routines))
+        return true
+    }
+
+    /// The Run button: the brain runs the routine saved under `name`
+    /// through the safety gate, or refuses; it never plans the name as a new
+    /// request (`routine_only`).
+    public func runRoutine(_ name: String) {
+        resumeInput()
+        wantScreen()
+        send(EventType.inputTextAppend, InputTextAppend(text: RoutineWords.run(name), routineOnly: true))
+    }
 
     /// Planner context from the local memory ("" clears it on the brain).
     public func setMemory(_ text: String) {
@@ -1040,6 +1065,7 @@ public final class ClientSession {
             guard !brainVerified else { return }  // one per session
             if let c = try? env.payload(SessionCreated.self), created(c) {
                 sessionID = c.session
+                routinesAccepted = config.routines && c.routines == true
                 seenCmds.reset()  // a new session numbers its commands from 1 again
                 events.connected(c)
             }
