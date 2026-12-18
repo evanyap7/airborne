@@ -197,6 +197,24 @@ public final class ClientSession {
     /// Replaceable in tests: Accessibility access, and the focus read.
     var axTrusted: () -> Bool = { AXPermission.trusted }
     var readFocus: (NSRunningApplication?) -> (role: String, title: String, context: String)? = { AXSearch.focus(of: $0) }
+    /// The app Accessibility reads for this session (AXSearch.app), and an
+    /// app's element table. Replaceable in tests.
+    var axApp: (String?, ProcessIdentity?) -> NSRunningApplication? = { AXSearch.app(target: $0, bound: $1) }
+    var readTable: (NSRunningApplication?, Mapping, [StackedWindow]?) -> (entries: [ElementEntry<AXNode>], truncated: Bool) = {
+        ElementReader.table(of: $0, mapping: $1, shownIn: $2)
+    }
+
+    /// `axApp`, or nil when that app is on the never-touch list: its buttons
+    /// and fields are never read or sent (element tables, ax.query answers,
+    /// the focused element in client.state). Safe on any queue.
+    var readableApp: (String?, ProcessIdentity?) -> NSRunningApplication? {
+        let find = axApp, info = executor.appInfo, list = config.capture.neverTouch
+        return { target, bound in
+            guard let app = find(target, bound) else { return nil }
+            guard !list.isEmpty else { return app }
+            return list.contains(info(app.processIdentifier)?.bundleID) ? nil : app
+        }
+    }
     /// No task is under way: the picture may follow the front window.
     var atRest = true
     var stateTimer: Timer?
@@ -234,6 +252,8 @@ public final class ClientSession {
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         executor.frontElements = config.sharesFrontElements
         simulation.frontElements = config.sharesFrontElements
+        executor.neverTouch = config.capture.neverTouch
+        simulation.neverTouch = config.capture.neverTouch
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
         let browser: () -> URL? = { [weak self] in
@@ -705,8 +725,9 @@ public final class ClientSession {
             answerClick(q, x: x, y: y, target: target, bound: bound, mapping: mapping)
             return
         }
+        let readable = readableApp
         axWork.async { [weak self] in
-            let app = AXSearch.app(target: target, bound: bound)
+            let app = readable(target, bound)
             let (name, els) = AXSearch.elements(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
             DispatchQueue.main.async {
@@ -723,7 +744,9 @@ public final class ClientSession {
     /// another app: then nothing is named, and the brain asks.
     func answerClick(_ q: AXQuery, x: Int, y: Int, target: String?, bound: ProcessIdentity?, mapping: Mapping?) {
         let point = mapping.map { m in let g = m.toGlobal(Double(x), Double(y)); return CGPoint(x: g.x, y: g.y) }
-        let pid = target == nil ? point.flatMap { executor.targetPID(at: $0) } : AXSearch.app(target: target, bound: bound)?.processIdentifier
+        var pid = target == nil ? point.flatMap { executor.targetPID(at: $0) } : readableApp(target, bound)?.processIdentifier
+        // Never-touch apps: nothing under the point is read.
+        if let p = pid, executor.neverTouched([p]) != nil { pid = nil }
         let drive = config.mode == .drive
         axWork.async { [weak self] in
             var found: [AXElementInfo] = [], blank: Bool?
@@ -814,12 +837,14 @@ public final class ClientSession {
         }
         readingElements = true
         let target = config.targetApp
+        let readable = readableApp, read = readTable
         axWork.async { [weak self] in
             let t0 = Date()
-            let app = AXSearch.app(target: target, bound: bound)
+            let app = readable(target, bound)
             // The app in front: only what its own windows show right now.
             let stack = front ? app.map { Executor.liveStack(for: $0.processIdentifier) } ?? [] : nil
-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping, shownIn: stack)
+            // A never-touch app (or none): an empty table, nothing read.
+            let (entries, truncated) = app == nil ? ([], false) : read(app, mapping, stack)
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -929,7 +954,7 @@ public final class ClientSession {
         // command may have made stale, however late the read arrives.
         if axTrusted(), !readingFocus {
             readingFocus = true
-            let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+            let app = readableApp(config.targetApp, capturer?.bound)
             let after = lastRanCmd, read = readFocus
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let f = read(app)

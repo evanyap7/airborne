@@ -776,12 +776,25 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // The process may have exited while encoding: drop the frame.
             guard boundAlive(id) else { return }
         } else {
-            guard let fields = maskFields(.screen(front: Apps.frontmost?.processIdentifier)) else { return }
+            guard let fields = maskFields(Self.screenScope(front: frontProcess(), neverTouch: options.neverTouch)) else { return }
             let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields, width: width, height: height, area: area)
             jpeg = Self.jpeg(image, quality: options.jpegQuality, context: ci)
         }
         guard let jpeg, !stopped else { return }
         send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
+    }
+
+    /// The app in front: its pid and bundle id. Replaceable in tests.
+    var frontProcess: () -> (pid: pid_t, bundleID: String?)? = {
+        Apps.frontmost.map { ($0.processIdentifier, $0.bundleIdentifier) }
+    }
+
+    /// The whole screen's password-field scope: the app in front is scanned,
+    /// unless it is on the never-touch list. Its windows are not in the frame,
+    /// and its fields are never read (the focused element is still checked).
+    static func screenScope(front: (pid: pid_t, bundleID: String?)?, neverTouch: NeverTouch) -> SecureFieldMask.Scope {
+        guard let front, !neverTouch.contains(front.bundleID) else { return .screen(front: nil) }
+        return .screen(front: front.pid)
     }
 
     /// True while the bound process still runs under its pid. Once it exits

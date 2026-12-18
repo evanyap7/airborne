@@ -127,4 +127,18 @@ import Testing
         #expect(errors == ["The shared app is on your never-touch list"])
         #expect(!logs.joined().contains("Bank") && !retried && !session.capturing)
     }
+
+    /// The password-field scan never walks a never-touch app in front.
+    @Test func thePasswordScanSkipsANeverTouchAppInFront() throws {
+        #expect(ScreenCapturer.screenScope(front: (201, "com.example.Bank"), neverTouch: Self.list) == .screen(front: nil))
+        #expect(ScreenCapturer.screenScope(front: (202, "com.apple.Notes"), neverTouch: Self.list) == .screen(front: 202))
+        #expect(ScreenCapturer.screenScope(front: nil, neverTouch: Self.list) == .screen(front: nil))
+        let running = Running()
+        let (c, box) = screen(running: running)
+        var scopes: [SecureFieldMask.Scope] = []
+        c.secureFields = { scopes.append($0); return .mask([]) }
+        c.frontProcess = { (201, "com.example.bank") }
+        try frame(c)
+        #expect(box.frames.count == 1 && scopes == [.screen(front: nil)])
+    }
 }
