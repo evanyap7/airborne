@@ -15,8 +15,11 @@ from freefall.decide import get_done_checker
 from freefall.decide.base import Answer
 from freefall.decide.fake import FakeDecider
 
+from freefall.providers.fake import FakeProvider
 
 from test_brain import _screen_moves_after_each_action, clicks, make
+from test_elements import FIELD, RESULT, SEARCH, client, payload
+from test_server import frame, send, until
 
 
 class Checker(FakeDecider):
@@ -109,6 +112,36 @@ def test_a_task_with_one_frame_is_judged_on_that_frame():
     brain.done_checker = checker
     result = asyncio.run(brain.run("t"))
     assert result.status == "done" and len(checker.calls[0]["images"]) == 1
+
+
+# ------------------------------------------------------------ in a session
+def test_a_session_task_is_checked_before_it_is_called_done(monkeypatch):
+    planner = FakeProvider(script=["press #2\n", 'done "searched"\n', 'done "searched"\n'])
+    checker = Checker(0.1, 0.9)
+    asked = []
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr(
+        "freefall.server.session.get_done_checker", lambda cfg, provider=None, decider=None: asked.append(1) or checker
+    )
+
+    async def run():
+        async with client(decider="local") as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, RESULT))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="press search")
+            seq = 18
+            for _ in range(3):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                await ws.send(frame(seq, "red" if seq % 2 == 0 else "blue"))  # the screen moves after each line
+                seq += 1
+                await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            done = await until(ws, "task.updated", state="done")
+            assert done["notes"] == ["searched"]
+
+    asyncio.run(run())
+    assert asked and len(checker.calls) == 2  # not done the first time, done the second
+    assert all(c["questions"] == ["done_check"] and len(c["images"]) == 2 for c in checker.calls)
+    assert "not done" in told(planner.calls[2])
 
 
 # ------------------------------------------------------------ which checker

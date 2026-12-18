@@ -505,6 +505,7 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
+| Anthropic, if your model is Claude on an Anthropic key and no OpenAI key is saved | The screen before the task and the screen now, the task and the steps taken, so Claude Haiku 5.5 can check the task is really done before Freefall says so (`done_check = "off"` in the config file turns it off) | Once when a task ends |
 
 A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
 
