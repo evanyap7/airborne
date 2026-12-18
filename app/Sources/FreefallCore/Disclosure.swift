@@ -236,6 +236,14 @@ public enum Disclosure {
 
     static let voiceStays = "; your voice stays on this Mac"
 
+    /// Settings > Privacy > What the model sees: the list of the app in
+    /// front, sent next to the picture while the whole screen is shared.
+    public static let frontElementsTitle = "Send the buttons and fields of the app in front"
+    public static let frontElementsNote =
+        "On: while the whole screen is shared, the model also gets the names and places of the buttons, links and fields "
+        + "the app in front shows, so it can press one exactly instead of guessing where it is. "
+        + "Password fields are never listed, and nothing another window covers. Off: the model works from the picture alone."
+
     /// Push to talk's last speech path (FreefallClient/OnDeviceSpeech.swift),
     /// shown under the first-run text: it sends nothing, so it adds no company.
     public static let onDeviceSpeech =

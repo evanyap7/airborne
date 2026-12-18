@@ -483,7 +483,7 @@ circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the
 
 On macOS, `open` can use an app's localized display name even when the Mac uses a different language. After trying filenames and running apps, Freefall checks names and bundle identifiers in the usual Applications folders. A translated name never wins over another app's filename, bundle identifier or Info.plist name. If several installed apps match at the same level, nothing opens: use the exact filename or the bundle identifier. In Private mode, `open` still opens only the shared app, whichever of its names you use.
 
-Coordinates are screenshot pixels; the executor maps them to screen points. When the app limits itself to one target app, each turn also lists that app's accessibility elements as `#N`, and the model can act on an element by its number instead of guessing pixels. The app checks the element again right before acting and refuses if it changed.
+Coordinates are screenshot pixels; the executor maps them to screen points. Each turn also lists accessibility elements as `#N`, and the model can act on an element by its number instead of guessing pixels: the target app's when the app limits itself to one, else what the app in front shows in its own windows (nothing another window covers, never Freefall itself). The app checks the element again right before acting and refuses if it changed or got covered.
 
 For models that use a 0–1000 grid, Guide scales each point of a pen or marker stroke to the screenshot. It clips the bounds of boxes, highlights, ellipses and eraser marks to the frame. If both ends of a line or arrow land on one pixel, Guide rejects it.
 
@@ -497,7 +497,7 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 |---|---|---|
 | Screen frames | Every window on the display you use | That app's windows only, the rest black |
 | Voice | While you hold the talk shortcut (⌃Space by default), or always while Live is on | Same |
-| Accessibility text | The app being acted on; never password fields | That app only; never password fields |
+| Accessibility text | The app being acted on, and the names and places of the buttons, links and fields the app in front shows (Settings > Privacy turns that list off); never password fields | That app only; never password fields |
 
 | Who gets it | What | How often |
 |---|---|---|

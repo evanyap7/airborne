@@ -270,6 +270,12 @@ struct SettingsView: View {
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Toggle(isOn: $state.frontElements) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Disclosure.frontElementsTitle)
+                        Text(Disclosure.frontElementsNote).font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             memorySection
             appNotesSection

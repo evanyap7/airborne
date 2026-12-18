@@ -347,4 +347,14 @@ import Testing
         #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: "base_urls.ollama = \"http://a/v1\"\n")
             == "http://a/v1")
     }
+
+    /// Settings > Privacy says what the list of the app in front holds.
+    @Test func theFrontAppListSwitchSaysWhatIsSentAndWhatNeverIs() {
+        #expect(Disclosure.frontElementsTitle == "Send the buttons and fields of the app in front")
+        let note = Disclosure.frontElementsNote
+        #expect(note.contains("names and places") && note.contains("whole screen"))
+        #expect(note.contains("Password fields are never listed"))
+        #expect(note.contains("Off:"))
+        #expect(!note.contains("\u{2014}"))
+    }
 }
