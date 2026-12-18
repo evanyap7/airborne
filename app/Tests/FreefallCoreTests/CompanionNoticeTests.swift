@@ -17,7 +17,7 @@ import Testing
     @Test func everyErrorSaysWhatHappenedInFortyCharacters() {
         let long = String(repeating: "detail ", count: 30)
         for code in ["timeout", "stuck", "max_turns", "unverified", "instant", "insert", "agent_acting", "acting_lock", "audio", "audio_busy",
-                     "audio_empty", "capture_start", "task", "error", "something_new"] {
+                     "audio_empty", "capture_start", "handoff", "task", "error", "something_new"] {
             let n = CompanionNotice.error(code: code, message: long)
             #expect(n.short.count <= CompanionNotice.limit, "\(code): \(n.short)")
             #expect(!n.short.isEmpty && n.full == long.trimmingCharacters(in: .whitespaces))
@@ -49,6 +49,16 @@ import Testing
         let stopped = "Task exceeded its time limit"
         #expect(CompanionNotice.error(code: "timeout", message: stopped).full == stopped)
         #expect(CompanionNotice.error(code: "task", message: "Blocked for safety").full == "Blocked for safety")
+    }
+
+    /// The brain refused to start the coding agent: a plain line, and the
+    /// card keeps the reason as it is (no model advice).
+    @Test func aRefusedHandoffSaysTheCodingAgentDidNotStart() {
+        let why = "No project called telegram in Settings > Coding agent. Listed: airborne, jarvis."
+        let n = CompanionNotice.error(code: "handoff", message: why)
+        #expect(n.short == "The coding agent did not start" && n.full == why)
+        let off = "Handing work to a coding agent is off. Turn it on in Settings > Coding agent. API key"
+        #expect(CompanionNotice.error(code: "handoff", message: off).full == off)
     }
 
     @Test func aShortErrorIsShownAsItIs() {

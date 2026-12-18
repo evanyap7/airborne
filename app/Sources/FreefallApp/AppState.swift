@@ -282,6 +282,40 @@ final class AppState: ObservableObject {
     var showDisclosure: () -> Void = {}
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
+
+    // Settings > Coding agent: "ask Claude Code to ..." hands the work to a
+    // coding agent in a listed folder (CodingAgent, src/freefall/handoff.py).
+    // Off unless turned on. The brain the app starts gets these as
+    // `serve --handoff`, so a change restarts it, but only while it is on.
+    @Published var codingAgentOn: Bool {
+        didSet {
+            defaults.set(codingAgentOn, forKey: "codingAgentOn")
+            if codingAgentOn != oldValue { applyBrainSettings() }
+        }
+    }
+    @Published var codingAgentFolders: [CodingAgent.Folder] {
+        didSet {
+            defaults.set(try? JSONEncoder().encode(codingAgentFolders), forKey: "codingAgentFolders")
+            if codingAgentFolders != oldValue && codingAgentOn { applyBrainSettings() }
+        }
+    }
+    @Published var codingAgentCommand: String {
+        didSet {
+            defaults.set(codingAgentCommand, forKey: "codingAgentCommand")
+            if codingAgentCommand != oldValue && codingAgentOn { applyBrainSettings() }
+        }
+    }
+
+    /// A folder picked in Settings > Coding agent (listed once).
+    func addCodingAgentFolder(path: String) {
+        let folder = CodingAgent.folder(path: path)
+        guard !folder.path.isEmpty, !codingAgentFolders.contains(where: { $0.path == folder.path }) else { return }
+        codingAgentFolders.append(folder)
+    }
+
+    func removeCodingAgentFolder(path: String) {
+        codingAgentFolders.removeAll { $0.path == path }
+    }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
     /// Off by default: until it is on, or the user clicks "Check for Updates...",
     /// Freefall makes no update request. It only tells; it never downloads by itself.
@@ -572,6 +606,10 @@ final class AppState: ObservableObject {
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
+        codingAgentOn = d.bool(forKey: "codingAgentOn")  // off unless turned on
+        codingAgentFolders = d.data(forKey: "codingAgentFolders")
+            .flatMap { try? JSONDecoder().decode([CodingAgent.Folder].self, from: $0) } ?? []
+        codingAgentCommand = d.string(forKey: "codingAgentCommand") ?? CodingAgent.defaultCommand
         voiceLocal = d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
@@ -612,7 +650,10 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+            + CodingAgent.serveArguments(enabled: codingAgentOn, folders: codingAgentFolders, command: codingAgentCommand)
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.

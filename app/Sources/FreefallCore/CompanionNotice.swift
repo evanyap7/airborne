@@ -63,6 +63,8 @@ public struct CompanionNotice: Equatable, Sendable {
             short = "I could not hear that"
         case "capture_start":
             short = "Screen capture stopped"
+        case "handoff":
+            short = "The coding agent did not start"
         default:
             short = modelProblem(lower)?.short ?? "That did not work"
         }
@@ -93,7 +95,7 @@ public struct CompanionNotice: Equatable, Sendable {
     /// already did (it leads its message with the step).
     static func withNextStep(_ full: String, code: String) -> String {
         let named = ["timeout", "stuck", "max_turns", "unverified", "instant", "insert", "agent_acting", "acting_lock",
-                     "audio", "audio_busy", "audio_empty", "capture_start"]
+                     "audio", "audio_busy", "audio_empty", "capture_start", "handoff"]
         guard !named.contains(code), let step = modelProblem(full.lowercased())?.step else { return full }
         let known = [keyStep, quotaStep, slowStep, networkStep, "Re-enter the key", "Wait a minute",
                      "Try again in a minute", "Check your connection"]
