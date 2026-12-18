@@ -86,6 +86,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "keys",
         "key_envs",
         "decider",
+        "done_check",
         # Which other providers and deciders an MCP caller or a client may
         # pick (safety/egress.py).
         "allowed_providers",
@@ -226,6 +227,15 @@ class Config:
     # that started this brain can turn it off per session (session.create
     # `confirmations: false`); other clients can only turn it on.
     confirmations: bool = True
+    # Who looks at the screen before a task is called done. "auto": with a
+    # Claude planner on the Anthropic key and no hosted checker (the offline
+    # one answers that question with a flat 0.5, which counts as done),
+    # Claude Haiku 5.5 on the same key compares the screen before the task
+    # with the screen now: one more request per task, to the company that
+    # already gets the screen. "off": never. Not a model spec, so it cannot
+    # send the screen to a company the planner does not already send it to
+    # (decide.get_done_checker).
+    done_check: str = "auto"
     # Providers and deciders an MCP caller (freefall_run_task) or the client's
     # live.start may choose besides `provider`, `decider` and `live_provider`
     # (safety/egress.py). Local ones are always allowed. An entry without a

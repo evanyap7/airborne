@@ -27,6 +27,7 @@ __all__ = [
     "addressed_to_agent",
     "target",
     "step_done",
+    "done_check",
     "risk",
     "needs_replan",
     "MalformedDecision",
@@ -110,6 +111,25 @@ def step_done() -> Question:
         name="step_done",
         kind="predicate",
         instructions=("Looking at the latest screenshot, has the expected effect described in the text happened?"),
+    )
+
+
+def done_check() -> Question:
+    """The whole task, judged by a model that sees the screenshots (the done
+    checker, decide.get_done_checker): the screen before the task when two
+    are attached, and the screen now."""
+    return Question(
+        name="done_check",
+        kind="predicate",
+        instructions=(
+            "An assistant operated this computer and says the task in the text is finished. Is it? "
+            "The last screenshot shows the screen now; when there are two, the first shows it before the task. "
+            "Judge from what the screen shows and from the actions listed in the text. "
+            "High when the screen now shows the result the task asked for, or when the task only asked a "
+            "question and the text shows it was answered. Low when the screen does not show that result: "
+            "nothing changed, the wrong thing opened, text was typed but not where the task wanted it, or a "
+            "step the task named is still missing."
+        ),
     )
 
 
