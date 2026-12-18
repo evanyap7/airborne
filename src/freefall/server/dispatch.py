@@ -330,6 +330,8 @@ class WireSink(Executor):
         res = await self._execute(cmd, frame)
         if (outcomes := getattr(self.s, "outcomes", None)) is not None:
             outcomes.ran(cmd.verb, res.error, time.monotonic() - began)
+        if (note_ran := getattr(self.s, "note_ran", None)) is not None:
+            note_ran(cmd.verb, res.error)
         return res
 
     async def _execute(self, cmd, frame):

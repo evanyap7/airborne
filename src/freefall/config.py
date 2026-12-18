@@ -312,7 +312,8 @@ class Config:
     # storage
     runs_dir: str = "runs"
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
-    # Each step's verb, result and reason in data_dir/outcomes.jsonl: no request, typed text or on-screen name.
+    # Each step's verb, result and reason, and each request's time to its first action, in
+    # data_dir/outcomes.jsonl: no request, typed text or on-screen name.
     log_outcomes: bool = False
     data_dir: str = str(Path.home() / ".freefall")
     # Per-app notes (data_dir/app-notes.json, `freefall notes`): sent to the

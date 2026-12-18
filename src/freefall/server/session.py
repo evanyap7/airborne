@@ -30,7 +30,7 @@ from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import MAX_TYPE_CHARS, quote
+from ..commands import GUIDE_VERBS, MAX_TYPE_CHARS, SHOW_VERBS, quote
 from ..decide import Question, get_decider, get_done_checker
 from ..providers import get_provider
 from ..redact import error_text, redact
@@ -414,6 +414,8 @@ class Session:
         self.queued: list[int] = []
         self.follows: dict[int, int] = {}  # queued task id -> the task it was said during
         self.draining = None
+        self.talk_ended = None  # time.monotonic() when the talk keys were last released
+        self.first_action = None  # the request whose first action is not timed yet (time_first_action)
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -728,7 +730,7 @@ class Session:
                 failure = "Speech recognized. Busy, try again."
                 await self.steer(text, asked=asked)  # an answer, a next request or a correction
             elif not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
+                await self.start(text, user=True, spoken_at=self.talk_ended)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -819,6 +821,8 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                # The end of speech: a spoken request's first action is timed from here.
+                self.talk_ended = time.monotonic()
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -1298,10 +1302,13 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, spoken_at=None):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
-        remember them. Live delegation, MCP clients and model-added tasks are not."""
+        remember them. Live delegation, MCP clients and model-added tasks are not.
+        spoken_at: time.monotonic() at the end of speech, for a spoken request;
+        anything else is timed from now (time_first_action)."""
+        arrived = (spoken_at, "voice") if spoken_at is not None else (time.monotonic(), "text")
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -1332,7 +1339,7 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
-                return self.start_instant(text, intent, mode, decider, user=user)
+                return self.start_instant(text, intent, mode, decider, user=user, arrived=arrived)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1365,6 +1372,7 @@ class Session:
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
+        self.time_first_action(t.id, *arrived)
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
@@ -1569,7 +1577,7 @@ class Session:
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False):
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, arrived=None):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
         t = self.tasks.add(text, activate=True)
@@ -1580,6 +1588,7 @@ class Session:
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
+        self.time_first_action(t.id, *(arrived or (time.monotonic(), "text")), instant=True)
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         return self.describe(t)
 
@@ -1616,6 +1625,8 @@ class Session:
                 planner.hints.append(hint)
                 planner.private_hints.append(hint)  # it quotes the request: never in the run log
                 status = "planned"
+                if self.first_action is not None:
+                    self.first_action["instant"] = False  # the planner acts first now
             elif failed or len(b.timings) < len(lines):
                 self.stopped.add(t.id)
                 why = (
@@ -1689,6 +1700,26 @@ class Session:
             return self.brain(None, decider, planning=True)
         except (MissingKey, ValueError):
             return None
+
+    # Lines that change nothing on screen: a request's first action is none of these.
+    NOT_ACTIONS = frozenset(GUIDE_VERBS - SHOW_VERBS)
+
+    def time_first_action(self, task_id, at, via, instant=False):
+        """Time the first action of the request task `task_id` just started:
+        from `at` (time.monotonic() at the end of speech, or when the text
+        arrived) to the first line that changed something on screen and ran
+        without an error. One outcome log row per request (note_ran)."""
+        self.first_action = dict(id=task_id, at=at, via=via, instant=instant)
+
+    def note_ran(self, verb, error):
+        """A line of the current task ran (WireSink.execute)."""
+        first = self.first_action
+        if first is None or first["id"] != self.current or error or verb in self.NOT_ACTIONS:
+            return
+        self.first_action = None
+        if self.outcomes is not None:
+            ms = round((time.monotonic() - first["at"]) * 1000)
+            self.outcomes.write(first_action_ms=max(0, ms), id=first["id"], via=first["via"], instant=first["instant"])
 
     def _log_instant(self, kind, status, timings):
         # Omit arguments, client errors and the placeholder model timestamps from raw().
@@ -2063,6 +2094,7 @@ class Session:
                 return await self.steer(args["text"], user=False)
             case "run_task":
                 args.pop("user", None)
+                args.pop("spoken_at", None)
                 # The caller names where frames go only within what the user
                 # configured (public #957): anything else is refused, never
                 # swapped for another backend.

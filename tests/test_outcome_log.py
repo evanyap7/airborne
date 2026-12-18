@@ -215,3 +215,67 @@ def test_a_turn_planned_again_after_an_empty_reply_is_recorded(monkeypatch, tmp_
     asyncio.run(main())
     assert [(r["retry"], r["why"]) for r in rows(path) if "retry" in r] == [(2, "the planner returned no text")]
     assert not any("error" in r and "ran" not in r for r in rows(path))
+
+
+def test_the_first_action_of_a_request_is_timed_once_from_when_it_arrived(monkeypatch, tmp_path):
+    # A spoken reply or a note changes nothing on screen: the first click does.
+    async def script(ws):
+        lines = []
+        async with asyncio.timeout(5):
+            while True:
+                event = json.loads(await ws.recv())
+                if event["type"] == "computer.commands":
+                    c = event["data"]["cmds"][0]
+                    lines.append(c["line"])
+                    await ack(ws, c)
+                elif event["type"] == "computer.label.updated" and event["data"]["label"] == "Listening":
+                    break
+        assert lines[:3] == ['say "on it"', "click 10 10", "click 20 20"], lines
+
+    turn = ['say "on it"', "click 10 10", "click 20 20", 'done "ok"']
+    got = rows(run(monkeypatch, tmp_path, [turn], script))
+    timed = [r for r in got if "first_action_ms" in r]
+    assert len(timed) == 1
+    (first,) = timed
+    assert first["first_action_ms"] >= 0 and (first["via"], first["instant"]) == ("text", False)
+    assert got[got.index(first) - 1]["ran"] == "click"
+    assert first["id"] == next(r["id"] for r in got if r.get("task"))
+
+
+def test_a_failed_step_is_not_the_first_action(monkeypatch, tmp_path):
+    async def script(ws):
+        await refuse(ws, (await until(ws, "computer.commands"))["cmds"][0], "target_changed: Secret Window")
+        await until(ws, "computer.label.updated", label="Listening")
+
+    got = rows(run(monkeypatch, tmp_path, [["click 10 10"]], script))
+    assert not [r for r in got if "first_action_ms" in r]
+
+
+def test_a_spoken_request_is_timed_from_the_release_of_the_talk_keys(monkeypatch, tmp_path):
+    # The app's on-device transcript arrives after the brain's own speech
+    # failed: the wait for it is part of the time the user waits.
+    from test_instant import NoNetwork
+    from test_instant import client as instant_client
+
+    as_brain_host(monkeypatch, "macos")
+    NoNetwork(monkeypatch)
+    path = tmp_path / "outcomes.jsonl"
+
+    async def main():
+        async with instant_client("dry-run") as (ws, s):
+            s.outcomes = OutcomeLog(path, s.id)
+            await send(ws, "input.audio.end")
+            await until(ws, "error", code="audio_empty")
+            await asyncio.sleep(0.2)
+            await send(ws, "input.text.append", text="scroll down", spoken=True)
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "computer.label.updated", label="Listening")
+            # A typed request after it counts from its own arrival.
+            await send(ws, "input.text.append", text="scroll up")
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "computer.label.updated", label="Listening")
+
+    asyncio.run(main())
+    spoken, typed = [r for r in rows(path) if "first_action_ms" in r]
+    assert spoken["first_action_ms"] >= 200 and (spoken["via"], spoken["instant"]) == ("voice", True)
+    assert typed["first_action_ms"] < 200 and (typed["via"], typed["instant"]) == ("text", True)
