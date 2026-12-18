@@ -729,5 +729,7 @@ public enum Freefall {
     /// sends `ax.elements` for the app in front (what its own windows show).
     public static let frontElementsCapability = "ax.elements.front"
     /// Instant commands that need no model or key (src/freefall/instant.py).
-    public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
+    public static let instantExamples = [
+        "scroll down", "next tab", "zoom in", "open Safari", "switch to Spotify", "reopen closed tab", "again",
+    ]
 }

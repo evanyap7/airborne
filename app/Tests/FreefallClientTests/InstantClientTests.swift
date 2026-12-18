@@ -218,6 +218,23 @@ import Testing
         #expect(Date().timeIntervalSince(t0) < 0.05)
     }
 
+    @Test func everydayInstantKeysParseAndRunInDryRun() {
+        // Reopen a closed tab, new window, reset zoom, top and bottom of the
+        // page (src/freefall/instant.py), on a Mac and off it.
+        let e = Executor(mode: .dryRun)
+        let m = Mapping(shotW: 128, shotH: 96, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 64, heightPt: 48, scale: 2))
+        for line in ["press cmd+shift+t", "press cmd+n", "press cmd+0", "press cmd+up", "press cmd+down",
+                     "press control+shift+t", "press control+n", "press control+0", "press control+home",
+                     "press control+end", "open \"Spotify\""] {
+            let cmd = CommandParser.parse(line, width: 128, height: 96)?.command
+            #expect(cmd != nil, "\(line)")
+            if let cmd, line.hasPrefix("press") {
+                let out = e.execute(cmd, mapping: m)
+                #expect(out.ok && out.planned.contains { $0.kind == .keyDown }, "\(line)")
+            }
+        }
+    }
+
     @Test func takeoverUsesTheToleranceInDriveAndDryRunOnly() {
         var c = SessionConfig()
         #expect(c.pointerTolerance == .standard && c.takeoverTolerance == .standard)
