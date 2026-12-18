@@ -473,6 +473,13 @@ async def _read(stream, limit: int = READ_BYTES) -> bytes:
     return bytes(kept)
 
 
+async def _within(awaitable, seconds: float):
+    """`awaitable`, or TimeoutError after `seconds` (asyncio.timeout, never
+    wait_for: tests/test_no_wait_for.py)."""
+    async with asyncio.timeout(seconds):
+        return await awaitable
+
+
 async def _end(proc) -> None:
     """End the agent and everything in its process group: SIGTERM, then
     SIGKILL after KILL_GRACE_S. Also run after a normal exit, for children
@@ -481,15 +488,15 @@ async def _end(proc) -> None:
         with suppress(ProcessLookupError):
             proc.kill()
         with suppress(Exception):
-            await asyncio.wait_for(proc.wait(), KILL_GRACE_S)
+            await _within(proc.wait(), KILL_GRACE_S)
         return
     if proc.returncode is None:
         _signal_group(proc.pid, signal.SIGTERM)
         with suppress(TimeoutError):
-            await asyncio.wait_for(proc.wait(), KILL_GRACE_S)
+            await _within(proc.wait(), KILL_GRACE_S)
     _signal_group(proc.pid, signal.SIGKILL)
     with suppress(TimeoutError):
-        await asyncio.wait_for(proc.wait(), KILL_GRACE_S)
+        await _within(proc.wait(), KILL_GRACE_S)
 
 
 async def run(argv: list[str], cwd: str, env: dict[str, str], timeout_s: float) -> Finished:
@@ -511,11 +518,11 @@ async def run(argv: list[str], cwd: str, env: dict[str, str], timeout_s: float) 
         async with asyncio.timeout(timeout_s):
             code = await proc.wait()
         try:
-            out, err = await asyncio.wait_for(asyncio.shield(readers), DRAIN_S)
+            out, err = await _within(asyncio.shield(readers), DRAIN_S)
         except TimeoutError:
             await _end(proc)  # a child kept the output open: end it, keep what came
             try:
-                out, err = await asyncio.wait_for(readers, KILL_GRACE_S)
+                out, err = await _within(readers, KILL_GRACE_S)
             except TimeoutError:  # a child outside the group still holds it
                 out, err = b"", b"the agent's output stayed open after it exited"
     except BaseException:

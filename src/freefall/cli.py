@@ -1559,6 +1559,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.add_argument(
+        "--handoff",
+        metavar="JSON",
+        help="hand coding work to a coding agent (set by the app's Settings > Coding agent): "
+        '{"enabled": true, "folders": [{"name": ..., "path": ...}], "command": [...], "timeout_s": ...}',
+    )
+    serve.add_argument(
         "--only-named-hosted",
         action="store_true",
         help="use a hosted safety checker or speech-to-text only when you named it (config file, "
@@ -1696,6 +1702,23 @@ def _notes_json(args, cfg, store) -> int:
     return 0 if out["ok"] else 1
 
 
+def handoff_note(cfg: Config, value: str | None) -> str | None:
+    """`serve --handoff`: keep the app's coding agent settings when they read
+    as on, and say so; anything that cannot be read leaves handing off off."""
+    from .handoff import settings_from_arg
+
+    cfg.handoff = {}
+    try:
+        settings = settings_from_arg(value)
+    except ValueError as exc:
+        return f"handing work to a coding agent is off: {exc}"
+    if settings is None:
+        return None
+    cfg.handoff = json.loads(value)
+    n = len(settings.folders)
+    return f"a coding agent can be handed work in {n} listed folder{'' if n == 1 else 's'}"
+
+
 def serve_notes(cfg: Config) -> list[str]:
     """Adjust cfg for an unattended brain and say what changed, in plain words."""
     notes = list(cfg.kept_local)  # public #1220, applied by load_config
@@ -1817,6 +1840,8 @@ def cmd_serve(args):
     if cfg.provider_note:
         print(f"note: {cfg.provider_note}", flush=True)
     for note in serve_notes(cfg):
+        print(f"note: {note}", flush=True)
+    if note := handoff_note(cfg, getattr(args, "handoff", None)):
         print(f"note: {note}", flush=True)
     if os.environ.get("FREEFALL_EXIT_WITH_APP") == "1":
         exit_with_app()

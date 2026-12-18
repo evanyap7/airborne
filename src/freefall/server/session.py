@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -16,7 +17,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import draw, handoff, instant
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
@@ -45,7 +46,7 @@ from ..open_links import SCHEME
 from ..pricing import Spend
 from ..spend import SpendTally
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import CONFIRM_WAIT_S, DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
 
 HEADER = struct.Struct(">BdI")
@@ -1353,6 +1354,10 @@ class Session:
                 ran = self.paused[1]
             self.paused = None
         self.validate_mode(mode or self.mode)
+        # "ask Claude Code to ..." hands the work to a coding agent; never the
+        # planner, even when handing off is off (it says so instead).
+        if provider is None and (asked := handoff.detect(text)) is not None:
+            return self.start_handoff(text, asked, mode, key=key, user=user)
         routine = None
         if user and key is None and provider is None:
             routine = routines.match(self.routines, text)
@@ -1630,6 +1635,119 @@ class Session:
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")
         await self.emit("error", code="task", message=message)
+
+    # ------------------------------------------------------ coding agent handoff
+    def start_handoff(self, text, asked, mode=None, key=None, user=False):
+        """Hand the request to a coding agent as a task of its own (handoff.py)."""
+        self.mode = mode or self.mode
+        t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
+        if user:
+            self.user_tasks.add(t.id)
+        if self.telemetry:
+            self.telemetry.event("task_start", task_id=t.id, mode=self.mode, handoff=True)
+        self.stopped.discard(t.id)
+        self.asked.discard(t.id)
+        self.current = t.id
+        self.job = asyncio.create_task(self.run_handoff(t, asked, user))
+        return self.describe(t)
+
+    def _handoff_plan(self, asked, user):
+        """(settings, agent name, folder, program, env) for this request, or
+        Refusal with the reason. Nothing runs here."""
+        where = handoff.WHERE
+        if not user:
+            raise handoff.Refusal("Only a request you type or say can hand work to a coding agent.")
+        try:
+            settings = handoff.parse_settings(getattr(self.cfg, "handoff", None))
+        except ValueError:
+            raise handoff.Refusal(f"The coding agent settings could not be read. Check {where}.") from None
+        if settings is None:
+            raise handoff.Refusal(f"Handing work to a coding agent is off. Turn it on in {where}.")
+        if not self.owner:
+            raise handoff.Refusal("Only the Airborne app that started this brain can hand work to a coding agent.")
+        agent = handoff.agent_name(settings.command)
+        if len(asked.task.split()) < 2:
+            raise handoff.Refusal(f"Say what {agent} should do, and in which project.")
+        folder = handoff.match_folder(asked.task, settings.folders)
+        if why := handoff.check_command(settings.command) or handoff.check_folder(folder):
+            raise handoff.Refusal(why)
+        env = handoff.child_env(os.environ)
+        program = handoff.find_program(settings.command[0], env)
+        if program is None:
+            raise handoff.Refusal(f"Could not find {settings.command[0]}. Put its full path in {where}.")
+        if self.mode == "dry-run":
+            raise handoff.Refusal(
+                f"Dry run: {agent} was not started in {folder.name}. Switch to Background or Drive to run it."
+            )
+        if self.mode == "guide":
+            raise handoff.Refusal(f"Guide mode never acts: {agent} was not started. Switch to Background or Drive.")
+        return settings, agent, folder, program, env
+
+    async def _handoff_approved(self, agent, folder, task) -> bool | None:
+        """The same approval as other risky actions: True, False (no) or None (no answer)."""
+        key = uuid.uuid4().hex
+        await self.label("Waiting for you")
+        return await self.request(
+            key,
+            "confirm.request",
+            CONFIRM_WAIT_S,
+            confirm_id=key,
+            cmd_id=None,
+            summary=f"Let {agent} change files in {folder.path}: {task}"[:300],
+            countdown_s=CONFIRM_WAIT_S,
+        )
+
+    async def run_handoff(self, t, asked, user):
+        """Checks, approval when approvals are on, then the agent with its time
+        limit. The request text and the agent's output never go to brain.log."""
+        try:
+            await self.publish_tasks()
+            settings, agent, folder, program, env = self._handoff_plan(asked, user)
+            if self.confirmations:
+                answer = await self._handoff_approved(agent, folder, asked.task)
+                if answer is not True:
+                    why = "Not approved" if answer is False else "No answer"
+                    raise handoff.Refusal(f"{why}, so {agent} was not started.")
+            await self.label("Working")
+            self.tasks.note(f"{agent} is working in {folder.name}.", t.id)
+            await self.publish_tasks()
+            argv = handoff.build_argv(settings.command, program, asked.task)
+            log(f"task {t.id}: {agent} started in a listed folder")
+            try:
+                done = await handoff.run(argv, os.path.realpath(folder.path), env, settings.timeout_s)
+            except TimeoutError:
+                limit = settings.timeout_s
+                limit_text = f"{limit / 60:g} min" if limit >= 60 else f"{limit:g} s"
+                spoken = f"{agent} ran past its {limit_text} time limit in {folder.name}, so I stopped it."
+                summary = handoff.Summary(ok=False, sentence=spoken, output="")
+            except OSError as exc:
+                raise handoff.Refusal(f"{agent} could not start: {exc.strerror or type(exc).__name__}.") from None
+            else:
+                summary = handoff.summarize(done.stdout, done.stderr, done.returncode)
+                verb = "finished" if summary.ok else "did not finish"
+                spoken = f"{agent} {verb} in {folder.name}" + (f": {summary.sentence}" if summary.sentence else ".")
+                log(f"task {t.id}: {agent} exited with code {done.returncode}")
+            await self.emit("say", text=spoken[:300])
+            self.tasks.note(spoken, t.id)
+            if summary.output:
+                self.tasks.note(f"Output: {summary.output}", t.id)
+            if not summary.ok:
+                self.stopped.add(t.id)
+            self.remember(t, spoken)
+        except handoff.Refusal as exc:
+            self.stopped.add(t.id)
+            self.tasks.note(str(exc), t.id)
+            log(f"task {t.id}: coding agent not started")
+            await self.emit("error", code="handoff", message=str(exc)[:300])
+        except asyncio.CancelledError:
+            await self._cancelled_job(t)
+            raise
+        except Exception as exc:
+            await self.task_crashed(t, exc)
+        self.tasks.done(t.id)
+        self.current = None
+        await self.publish_tasks()
+        await self.label("Listening")
 
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {

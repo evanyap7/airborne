@@ -129,6 +129,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "reasoning_effort",
         # The same for Claude: a higher effort bills more tokens on the user's key.
         "claude_effort",
+        # Runs a coding agent program (handoff.py). Only `serve --handoff`
+        # sets it; listed here too so no config file ever can.
+        "handoff",
     }
 )
 
@@ -333,6 +336,10 @@ class Config:
     kept_local: list[str] = field(default_factory=list, repr=False, compare=False)
     # How the app's planner choice and the user's config met (`_app_provider`).
     provider_note: str = field(default="", repr=False, compare=False)
+    # Handing coding work to a coding agent (handoff.py): the settings the
+    # app sends with `serve --handoff`. Off unless the app turns it on: a
+    # config file or the environment never can, since it runs a program.
+    handoff: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
@@ -439,7 +446,7 @@ def _checked_ollama(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
-INTERNAL_FIELDS = frozenset({"named", "kept_local", "provider_note"})
+INTERNAL_FIELDS = frozenset({"named", "kept_local", "provider_note", "handoff"})
 
 
 def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
