@@ -31,6 +31,10 @@ COUNTS = ("tokens_in", "tokens_out", "tokens_cached", "tokens_stored")
 RATE_OF = {"tokens_in": "in", "tokens_out": "out", "tokens_cached": "cache_read", "tokens_stored": "cache_write"}
 # Specs that wrap another spec: "structured:<spec>", "jev:<spec>" (config.WRAPPING_VENDORS).
 WRAPPERS = frozenset({"structured", "jev", "typesafe"})
+# Services that do not bill at the table's list prices: the ChatGPT plan (paid
+# by the plan, not per token) and servers of the user's own. A listed model
+# reached through one of them has no known price.
+NOT_LIST_PRICED = frozenset({"chatgpt", "codex", "openai-compatible", "ollama", "lmstudio", "vllm", "nemotron"})
 
 
 @cache
@@ -54,8 +58,18 @@ def model_key(spec: str) -> str:
     return model.rsplit("/", 1)[-1].strip().lower().replace(".", "-")
 
 
+def _service(spec: str) -> str:
+    vendor, sep, rest = spec.strip().partition(":")
+    vendor = vendor.strip().lower()
+    if sep and vendor in WRAPPERS and ":" in rest:
+        return _service(rest)
+    return vendor if sep else ""
+
+
 def rates(spec: str) -> dict[str, Any] | None:
     """The table row for `spec`, or None when its price is not known."""
+    if _service(spec) in NOT_LIST_PRICED:
+        return None
     return _table().get(model_key(spec))
 
 

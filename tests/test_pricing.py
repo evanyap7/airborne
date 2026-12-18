@@ -113,3 +113,17 @@ def test_a_missing_table_prices_nothing_and_breaks_nothing(monkeypatch, tmp_path
 def test_sub_cent_amounts_keep_two_significant_digits(usd, text):
     # The app shows the same text (CostText.dollars, app/Tests CostTextTests).
     assert pricing.dollars(usd) == text
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "chatgpt:gpt-6-luna",  # the ChatGPT plan: paid by the plan, not per token
+        "codex:gpt-6-luna",
+        "structured:chatgpt:gpt-6-luna",
+        "vllm:claude-haiku-5.5",  # a server of the user's own, on another computer
+        "openai-compatible:gpt-6-luna",
+    ],
+)
+def test_a_listed_model_reached_without_its_list_price_has_no_figure(spec):
+    assert turn_usd(spec, tokens_in=10_000, tokens_out=1000) is None
