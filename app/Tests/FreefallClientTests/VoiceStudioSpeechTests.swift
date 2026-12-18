@@ -21,8 +21,9 @@ struct VoiceStudioSpeechTests {
         #expect(body["response_format"] as? String == "pcm")
         #expect(body["num_step"] as? Int == SpeechSettings.voiceStudioSteps)
         #expect(body["input"] as? String == "Done, it's in your notes.")
-        // Loading the model takes a while on the first line: more time than the cloud gets.
-        #expect(req.timeoutInterval >= 30)
+        // A cold VoiceStudio takes about 30 s: the line is not held that long,
+        // the on-device voice says it instead.
+        #expect(req.timeoutInterval == OpenAISpeech.voiceStudioWait && req.timeoutInterval <= 10)
     }
 
     @Test func aPickedVoiceStudioVoiceIsSentAsIs() throws {

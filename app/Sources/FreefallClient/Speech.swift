@@ -245,9 +245,15 @@ public final class OpenAISpeech: SpeechEngine {
         OpenAISpeech(key: nil, voice: voice, rate: rate, sink: sink, fallback: fallback, fetch: fetch,
                      endpoint: SpeechSettings.voiceStudioEndpoint, model: "omnivoice",
                      extra: ["num_step": SpeechSettings.voiceStudioSteps],
-                     // The first line after VoiceStudio opens loads the model too.
-                     timeout: 45, name: "voicestudio", label: "VoiceStudio")
+                     // VoiceStudio sends nothing until the line is done (about 4 s
+                     // warm), and loading its model takes about 30 s: the first
+                     // line after it opens or sat idle 5 minutes. Past this the
+                     // on-device voice says the line.
+                     timeout: voiceStudioWait, name: "voicestudio", label: "VoiceStudio")
     }
+
+    /// The longest a line waits for VoiceStudio before the on-device voice says it.
+    public static let voiceStudioWait: TimeInterval = 10
 
     public func request(for text: String) -> URLRequest {
         var r = URLRequest(url: endpoint)
