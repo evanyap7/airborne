@@ -45,6 +45,7 @@ def measure(rows: list[dict]) -> dict:
         tokens_out=sum(r.get("tokens_out", 0) for r in rows),
         tokens_cached=sum(r.get("tokens_cached", 0) for r in rows),
         tokens_stored=sum(r.get("tokens_stored", 0) for r in rows),
+        retries=sum("retry" in r for r in rows),  # turns planned again after an empty reply or a blip
         why=next((r.get("why") or r["error"] for r in rows if "error" in r and "ran" not in r), None),
     )
 

@@ -222,3 +222,14 @@ def test_a_card_from_before_the_cache_counts_still_shows(card):
     old = dict(id="a", seconds=2.0, approvals=0, tokens_in=10, tokens_out=1, steps=1, failed_steps=0)
     text = card.summary([dict(old, worked=True, state="done", why=None)])
     assert "10 tokens in and 1 out" in text
+
+
+def test_a_task_that_ended_in_error_says_why_and_turns_planned_again_are_counted(card):
+    rows = [
+        dict(turn=1, tokens_in=4, tokens_out=175),
+        dict(retry=2, why="the planner returned no text (the model stopped with end_turn)"),
+        dict(error="error", why="the planner returned no text (the model stopped with end_turn)"),
+    ]
+    got = card.measure(rows)
+    assert got["why"] == "the planner returned no text (the model stopped with end_turn)" and got["retries"] == 1
+    assert card.measure([dict(turn=1, tokens_in=1, tokens_out=1)])["retries"] == 0
