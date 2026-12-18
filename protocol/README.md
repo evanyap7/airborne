@@ -114,6 +114,8 @@ The `task.updated` that ends a task which called a model can carry two
 optional fields. `cost` (`TaskCost`) is what the task's planner turns cost:
 `usd`, `local` and the token counts by kind. `today` (`DayCost`) is today's
 running total, this task included: `usd`, `tasks` and `unpriced_tokens`.
+It is sent once, so a later update of the same task never turns a
+client's total back.
 
 `usd` is null for a model with no known price. Show its token counts, never
 a guessed amount. A model that runs on this computer has `local: true` and

@@ -200,3 +200,30 @@ def test_an_open_that_falls_to_the_planner_counts_the_planners_turns(monkeypatch
     done = asyncio.run(main())
     assert done["state"] == "done" and done["cost"]["tokens_in"] == 4100
     assert done["today"] == dict(usd=pytest.approx((4100 * 0.10 + 160 * 0.50) / 1e6), tasks=1, unpriced_tokens=0)
+
+
+def test_an_earlier_task_sent_again_never_turns_today_back(monkeypatch, tmp_path):
+    # A new note on task 1 sends it again after task 2 ended: the app keeps
+    # the newest total, so that update must not carry task 1's old one.
+    as_brain_host(monkeypatch, "macos")
+    planner(monkeypatch, TURNS)
+
+    async def main():
+        async with client("dry-run", platform="macos") as (ws, s):
+            s.cfg.provider = HAIKU
+            s.spend_tally = SpendTally(tmp_path / "spend.json", today=lambda: "2026-12-19")
+            for n in (1, 2):
+                await send(ws, "input.text.append", text=f"find page {n}")
+                await finished(ws)
+            first = s.tasks.list()[0].id
+            s.tasks.note("seen again", first)
+            await s.publish_tasks()
+            async with asyncio.timeout(5):
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event["type"] == "task.updated" and event["data"]["task_id"] == first:
+                        return event["data"]
+
+    again = asyncio.run(main())
+    assert again["cost"]["tokens_in"] == 4400
+    assert again.get("today", {}).get("tasks", 2) == 2

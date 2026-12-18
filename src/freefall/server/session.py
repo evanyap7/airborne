@@ -1047,6 +1047,9 @@ class Session:
                 data = self.describe(t)
                 if (cost := self.settled_costs.get(t.id)) is not None:
                     data.update(cost)  # `cost` and `today`, on the app's task.updated only
+                    # `today` once, when the task ends: sent again later (a new
+                    # note), its old total would turn the app's back.
+                    cost.pop("today", None)
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()
