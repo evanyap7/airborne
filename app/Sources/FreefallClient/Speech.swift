@@ -64,8 +64,11 @@ public final class SystemSpeech: SpeechEngine {
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
 
+    /// `voice` nil ("Default"): the most natural voice installed for the
+    /// user's language (`best`), else the system's own voice for it.
     public init(voice: String? = nil, rate: Double = 0.5) {
-        self.voice = voice.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+        let chosen = voice ?? Self.best(for: AVSpeechSynthesisVoice.currentLanguageCode(), among: Self.installed)?.id
+        self.voice = chosen.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
         let lo = Double(AVSpeechUtteranceMinimumSpeechRate), hi = Double(AVSpeechUtteranceMaximumSpeechRate)
         self.rate = Float(lo + (hi - lo) * min(1, max(0, rate)))
@@ -88,11 +91,72 @@ public final class SystemSpeech: SpeechEngine {
 
     public func stop() { synth.stopSpeaking(at: .immediate) }
 
-    /// Installed voices for the Settings picker: (identifier, "Name (language)").
-    public static var voices: [(id: String, name: String)] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .sorted { ($0.language, $0.name) < ($1.language, $1.name) }
-            .map { ($0.identifier, "\($0.name) (\($0.language))") }
+    /// Installed voices for the Settings picker, most natural first.
+    public static var voices: [(id: String, name: String)] { pickerRows(installed) }
+
+    /// What the picker and `best` need to know about one installed voice.
+    public struct VoiceInfo: Equatable, Sendable {
+        /// Standard voices (compact, Eloquence, the old MacinTalk ones) sound
+        /// synthetic; enhanced (Siri natural among them) and premium are
+        /// close to a person.
+        public enum Quality: Int, Comparable, Sendable {
+            case standard, enhanced, premium
+            public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+        }
+
+        public var id: String
+        public var name: String
+        public var language: String
+        public var quality: Quality
+        /// Bubbles, Bells, Zarvox and the like: never a default, never listed.
+        public var novelty = false
+
+        public init(id: String, name: String, language: String, quality: Quality, novelty: Bool = false) {
+            self.id = id
+            self.name = name
+            self.language = language
+            self.quality = quality
+            self.novelty = novelty
+        }
+    }
+
+    static var installed: [VoiceInfo] {
+        AVSpeechSynthesisVoice.speechVoices().map { v in
+            let q: VoiceInfo.Quality
+            switch v.quality {
+            case .premium: q = .premium
+            case .enhanced: q = .enhanced
+            default: q = .standard
+            }
+            return VoiceInfo(id: v.identifier, name: v.name, language: v.language, quality: q,
+                             novelty: v.voiceTraits.contains(.isNoveltyVoice))
+        }
+    }
+
+    /// The voice "Default" speaks with for `locale` (such as "en-GB"): the
+    /// highest quality voice of that language, the user's own region first on
+    /// a tie. Nil when the language has no voice better than standard, so the
+    /// system's own voice for it stays, as before this choice existed.
+    public static func best(for locale: String, among voices: [VoiceInfo]) -> VoiceInfo? {
+        let lang = locale.split(separator: "-").first.map(String.init)?.lowercased() ?? ""
+        func language(_ v: VoiceInfo) -> String { v.language.split(separator: "-").first.map(String.init)?.lowercased() ?? "" }
+        return voices
+            .filter { !$0.novelty && $0.quality > .standard && language($0) == lang }
+            .max { a, b in
+                (a.quality, a.language == locale ? 1 : 0) < (b.quality, b.language == locale ? 1 : 0)
+            }
+    }
+
+    /// Picker rows: (identifier, "Name (language, natural)"), the natural
+    /// voices first, novelty voices left out.
+    public static func pickerRows(_ voices: [VoiceInfo]) -> [(id: String, name: String)] {
+        voices
+            .filter { !$0.novelty }
+            .sorted { ($1.quality.rawValue, $0.language, $0.name) < ($0.quality.rawValue, $1.language, $1.name) }
+            .map { v in
+                let tag = v.quality == .premium ? ", premium" : v.quality == .enhanced ? ", natural" : ""
+                return (v.id, "\(v.name) (\(v.language)\(tag))")
+            }
     }
 }
 
