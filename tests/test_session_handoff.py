@@ -402,3 +402,35 @@ def test_serve_keeps_it_off_when_the_settings_cannot_be_read():
     assert note.startswith("handing work to a coding agent is off:")
     assert cfg.handoff == {}
     assert handoff_note(cfg, "off") is None and cfg.handoff == {}
+
+
+def test_using_the_mac_while_the_agent_works_is_not_a_takeover_but_esc_twice_stops_it(tmp_path):
+    # Drive and Dry-run clients report any key or click during "Working" as a
+    # takeover. The agent works in files, so only Esc twice, Stop or a stop
+    # word end it.
+    exe, record = write_agent(tmp_path, "hang")
+    raw, _ = settings(tmp_path, exe)
+    child_file = Path(str(record) + ".child")
+
+    async def run():
+        s, events = make_session(raw, mode="drive")
+        s.consent = True
+        try:
+            t = await s.start(REQUEST, user=True)
+            for _ in range(500):
+                if child_file.exists() and child_file.read_text():
+                    break
+                await asyncio.sleep(0.02)
+            nack = {"scope": "user-input", "cmd_ids": [], "released": []}
+            await s.receive(json.dumps({"type": "computer.input.nack", "data": nack}))
+            await asyncio.sleep(0.2)
+            assert not s.job.done() and handoff._running
+            nack = {"scope": "escape", "cmd_ids": [], "released": []}
+            await s.receive(json.dumps({"type": "computer.input.nack", "data": nack}))
+            assert s.job.done() and not handoff._running
+            assert s.describe(s.tasks.get(t["task_id"]))["state"] == "stopped"
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+    assert gone(int(child_file.read_text()))

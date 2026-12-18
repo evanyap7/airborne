@@ -428,6 +428,7 @@ class Session:
         self.draining = None
         self.talk_ended = None  # time.monotonic() when the talk keys were last released
         self.first_action = None  # the request whose first action is not timed yet (time_first_action)
+        self.handing_off = False  # a coding agent runs for this session's task (run_handoff)
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -923,6 +924,11 @@ class Session:
                     # expired: the pill timed out, which is not a no
                     self.resolve(d["confirm_id"], None if d.get("expired") is True else d["approved"] is True)
             case "computer.input.nack":
+                if d.get("scope") == "user-input" and self.handing_off:
+                    # A coding agent works in files, not on the screen: using
+                    # the Mac meanwhile is no takeover. Esc twice, Stop and a
+                    # stop word still end it.
+                    return
                 await self.stop()
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
@@ -1713,6 +1719,7 @@ class Session:
             await self.publish_tasks()
             argv = handoff.build_argv(settings.command, program, asked.task)
             log(f"task {t.id}: {agent} started in a listed folder")
+            self.handing_off = True
             try:
                 done = await handoff.run(argv, os.path.realpath(folder.path), env, settings.timeout_s)
             except TimeoutError:
@@ -1727,6 +1734,8 @@ class Session:
                 verb = "finished" if summary.ok else "did not finish"
                 spoken = f"{agent} {verb} in {folder.name}" + (f": {summary.sentence}" if summary.sentence else ".")
                 log(f"task {t.id}: {agent} exited with code {done.returncode}")
+            finally:
+                self.handing_off = False
             await self.emit("say", text=spoken[:300])
             self.tasks.note(spoken, t.id)
             if summary.output:
