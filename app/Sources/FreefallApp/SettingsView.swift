@@ -421,7 +421,8 @@ struct SettingsView: View {
                     if state.voiceEngine == .system {
                         ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
                     } else if state.voiceEngine == .voicestudio {
-                        ForEach(studioVoices, id: \.id) { v in Text(v.name).tag(v.id) }
+                        ForEach(SpeechSettings.kokoroVoices, id: \.id) { v in Text(v.name).tag(v.id) }
+                        ForEach(studioVoices, id: \.id) { v in Text("\(v.name) (saved voice, slower)").tag(v.id) }
                     } else {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
                     }
@@ -430,7 +431,7 @@ struct SettingsView: View {
                 if state.voiceEngine == .voicestudio {
                     Text(studioVoices.isEmpty
                          ? "Open VoiceStudio to hear its voices. Until it is open, replies use the voice on this Mac."
-                         : "Spoken by VoiceStudio on this Mac: more human, a few seconds slower to start. Nothing leaves the Mac.")
+                         : "Spoken by VoiceStudio on this Mac. The fast voices start at once; a saved voice sounds like its recording but takes a few seconds. Nothing leaves the Mac.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
                 HStack {

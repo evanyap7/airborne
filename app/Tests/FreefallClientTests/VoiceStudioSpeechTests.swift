@@ -7,8 +7,24 @@ import Testing
 struct VoiceStudioSpeechTests {
     typealias Box = GuideTests.Box
 
-    @Test func pickingVoiceStudioUsesTheLocalServerWithoutAKey() throws {
-        let s = SpeechSettings(enabled: true, engine: .voicestudio)
+    @Test func voiceStudioDefaultsToAFastKokoroVoice() throws {
+        let tts = try #require(Speech.make(SpeechSettings(enabled: true, engine: .voicestudio), openAIKey: { nil }) as? OpenAISpeech)
+        let data = try #require(tts.request(for: "hi").httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(SpeechSettings.voiceStudioDefaultVoice.hasPrefix("kokoro:"))
+        #expect(body["model"] as? String == "mlx-audio")
+        #expect(body["voice"] as? String == String(SpeechSettings.voiceStudioDefaultVoice.dropFirst("kokoro:".count)))
+        #expect(body["num_step"] == nil)  // OmniVoice's setting, not Kokoro's
+    }
+
+    @Test func kokoroVoicesAreListedWithTheirOwnIDs() {
+        #expect(!SpeechSettings.kokoroVoices.isEmpty)
+        #expect(SpeechSettings.kokoroVoices.allSatisfy { $0.id.hasPrefix("kokoro:") })
+        #expect(SpeechSettings.kokoroVoices.contains { $0.id == SpeechSettings.voiceStudioDefaultVoice })
+    }
+
+    @Test func aSavedVoiceUsesOmniVoiceOnTheLocalServerWithoutAKey() throws {
+        let s = SpeechSettings(enabled: true, engine: .voicestudio, voice: "demo0001")
         let tts = try #require(Speech.make(s, openAIKey: { "sk-never-sent" }) as? OpenAISpeech)
         let req = tts.request(for: "Done, it's in your notes.")
         #expect(req.url == SpeechSettings.voiceStudioEndpoint)
@@ -17,7 +33,7 @@ struct VoiceStudioSpeechTests {
         let data = try #require(req.httpBody)
         let body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(body["model"] as? String == "omnivoice")
-        #expect(body["voice"] as? String == SpeechSettings.voiceStudioDefaultVoice)
+        #expect(body["voice"] as? String == "demo0001")
         #expect(body["response_format"] as? String == "pcm")
         #expect(body["num_step"] as? Int == SpeechSettings.voiceStudioSteps)
         #expect(body["input"] as? String == "Done, it's in your notes.")

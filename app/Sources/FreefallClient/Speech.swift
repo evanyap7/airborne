@@ -48,8 +48,20 @@ public struct SpeechSettings: Equatable, Sendable {
 
     /// VoiceStudio's backend port is fixed (its config/app.json).
     public static let voiceStudioEndpoint = URL(string: "http://127.0.0.1:3900/v1/audio/speech")!
-    /// The warm, low voice VoiceStudio ships with.
-    public static let voiceStudioDefaultVoice = "demo0001"
+    /// VoiceStudio's Kokoro voices (its mlx-audio engine, Apple silicon):
+    /// about 0.4 s for a short line once loaded, so replies start at once.
+    /// Their ids carry "kokoro:"; any other VoiceStudio voice is one of its
+    /// saved voices (OmniVoice), which sounds like its recording but needs
+    /// about 4 s a line.
+    public static let kokoroVoices: [(id: String, name: String)] = [
+        ("kokoro:bm_george", "George (British, fast)"),
+        ("kokoro:bm_lewis", "Lewis (British, fast)"),
+        ("kokoro:bf_emma", "Emma (British, fast)"),
+        ("kokoro:am_michael", "Michael (American, fast)"),
+        ("kokoro:af_heart", "Heart (American, fast)"),
+        ("kokoro:af_bella", "Bella (American, fast)"),
+    ]
+    public static let voiceStudioDefaultVoice = "kokoro:bm_george"
     /// OmniVoice's quality preset is 32 steps: about 25 s for a short line on
     /// an Apple silicon Mac. 8 speaks the same line in about 4 s.
     public static let voiceStudioSteps = 8
@@ -237,18 +249,21 @@ public final class OpenAISpeech: SpeechEngine {
         self.fetch = fetch
     }
 
-    /// VoiceStudio on this Mac: its OmniVoice engine, the saved voice
-    /// `voice` (a profile id or name), PCM at 24 kHz like OpenAI's.
+    /// VoiceStudio on this Mac, PCM at 24 kHz like OpenAI's: a "kokoro:"
+    /// voice on its Kokoro engine (mlx-audio), any other `voice` as a saved
+    /// voice (a profile id or name) on OmniVoice.
     public static func voiceStudio(voice: String, rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
                                    fallback: SpeechEngine? = nil,
                                    fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) -> OpenAISpeech {
-        OpenAISpeech(key: nil, voice: voice, rate: rate, sink: sink, fallback: fallback, fetch: fetch,
-                     endpoint: SpeechSettings.voiceStudioEndpoint, model: "omnivoice",
-                     extra: ["num_step": SpeechSettings.voiceStudioSteps],
-                     // VoiceStudio sends nothing until the line is done (about 4 s
-                     // warm), and loading its model takes about 30 s: the first
-                     // line after it opens or sat idle 5 minutes. Past this the
-                     // on-device voice says the line.
+        let kokoro = voice.hasPrefix("kokoro:")
+        return OpenAISpeech(key: nil, voice: kokoro ? String(voice.dropFirst("kokoro:".count)) : voice, rate: rate,
+                     sink: sink, fallback: fallback, fetch: fetch,
+                     endpoint: SpeechSettings.voiceStudioEndpoint, model: kokoro ? "mlx-audio" : "omnivoice",
+                     extra: kokoro ? [:] : ["num_step": SpeechSettings.voiceStudioSteps],
+                     // VoiceStudio sends nothing until the line is done (Kokoro
+                     // about 0.4 s, OmniVoice about 4 s), and loading a model
+                     // takes up to 30 s: the first line after it opens or sat
+                     // idle 5 minutes. Past this the on-device voice says the line.
                      timeout: voiceStudioWait, name: "voicestudio", label: "VoiceStudio")
     }
 
