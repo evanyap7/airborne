@@ -199,3 +199,96 @@ def test_an_instant_open_refused_as_never_touch_is_not_handed_to_the_planner(mon
     seen, events, last, _ = opened(monkeypatch, "Switch to Bank", NEVER_TOUCH)
     assert seen == [] and last["state"] == "stopped"
     assert any(kind == "error" and "never-touch" in d["message"] for kind, d in events)
+
+
+# -------------------------------------------------------------------- cost
+
+
+def tokens(turns):
+    class Planner(FakeProvider):
+        n = 0
+
+        async def stream(self, messages, *a, **kw):
+            lines, (tin, tout) = turns[Planner.n]
+            Planner.n += 1
+            self.calls.append(dict(messages=messages))
+            self.timing = StreamTiming(input_tokens=tin, output_tokens=tout)
+            for line in lines:
+                yield line + "\n"
+
+    return Planner
+
+
+def test_a_task_corrected_part_way_costs_every_turn_it_ran(monkeypatch, tmp_path, card):  # noqa: F811
+    as_brain_host(monkeypatch, "macos")
+    turns = [(["click 10 10", "click 20 20", 'done "italic"'], (1000, 100)), (["click 50 50"], (500, 50)),
+             (['done "bold"'], (200, 20))]
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: tokens(turns)())
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    log = tmp_path / "outcomes.jsonl"
+
+    async def main():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = HAIKU
+            s.spend_tally = SpendTally(tmp_path / "spend.json", today=lambda: "2026-12-19")
+            s.outcomes = OutcomeLog(log, s.id)
+            await send(ws, "input.text.append", text="make the title italic")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "input.text.append", text="make it bold instead")
+            await until(ws, "computer.label.updated", detail="Changing course")
+            await ack(ws, first)
+            async with asyncio.timeout(5):
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event["type"] == "computer.commands":
+                        for c in event["data"]["cmds"]:
+                            await ack(ws, c)
+                    elif event["type"] == "task.updated" and event["data"]["state"] in ("done", "stopped"):
+                        return event["data"], len(s.tasks.list())
+
+    done, tasks = asyncio.run(main())
+    assert done["state"] == "done" and tasks == 1  # corrected, not a second task
+    assert (done["cost"]["tokens_in"], done["cost"]["tokens_out"]) == (1700, 170)
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert done["cost"]["usd"] == pytest.approx(card.measure(rows)["usd"]) and done["cost"]["usd"] > 0
+    assert done["today"]["tasks"] == 1 and done["today"]["usd"] == pytest.approx(done["cost"]["usd"])
+
+
+def test_a_routine_replay_costs_nothing_and_leaves_today_alone(tmp_path, monkeypatch):
+    async def run():
+        async with app(tmp_path, monkeypatch) as client:
+            await client.register()
+            s = client.session
+            s.spend_tally = SpendTally(tmp_path / "spend.json", today=lambda: "2026-12-19")
+            client.after = lambda c: c.frame(dict(BUTTON, n=8))
+            done = await client.ask("run weekly report")
+            assert done["state"] == "done" and client.lines == ['type #1 "Jev"', "press #8"]
+            assert "cost" not in done and "today" not in done
+            assert s.spend_tally.today()["tasks"] == 0 and not s.costs
+
+    asyncio.run(run())
+
+
+def test_a_replay_handed_to_the_planner_costs_the_planners_turns(tmp_path, monkeypatch):
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background") as client:
+            await client.register()
+            s = client.session
+            s.spend_tally = SpendTally(tmp_path / "spend.json", today=lambda: "2026-12-19")
+            planner = tokens([(['done "searched"'], (300, 30))])()
+            monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+            monkeypatch.setattr(s.cfg, "provider", HAIKU)
+            monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+            client.reply = dict(ok=False, error="stale_target")  # the replay hands over
+
+            def keep_frames(c):
+                c.frame(FIELD, BUTTON, SEND)
+                return keep_frames
+
+            client.after = keep_frames
+            done = await client.ask("run weekly report")
+            assert done["state"] == "done" and len(planner.calls) == 1
+            assert (done["cost"]["tokens_in"], done["cost"]["tokens_out"]) == (300, 30)
+            assert done["today"]["tasks"] == 1
+
+    asyncio.run(run())
