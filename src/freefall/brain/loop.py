@@ -82,6 +82,11 @@ EMPTY_REPLY_NOTE = (
     "Your last reply was empty, so nothing ran. Reply with the next command lines. "
     'If the task is already finished, reply with done "..." and a short summary.'
 )
+STEERED_NOTE = (
+    "The user changed the request while you worked: what they said is under Task, latest last, and wins "
+    "where it differs. Lines of your last reply that had not run were dropped and never ran; lines that "
+    "ran are under Confirmed commands and were not undone. Plan from this screenshot."
+)
 EARLIER_TURNS_NOTE = (
     "The earlier turns of this task are above, with what you did in each. Their screenshots, coordinates "
     "and element numbers are old: only the screenshot and lists in this message show the screen now.\n"
@@ -550,6 +555,12 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
+        # Corrections the user spoke or typed while this task ran (`steer`),
+        # oldest first, and how many of them the last planned turn was told:
+        # while fewer, that turn's plan is stale and its lines never run.
+        self.corrections: list[str] = []
+        self._planned_steers = 0
+        self._base_task: str | None = None
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -595,6 +606,29 @@ class Brain:
                 self._log("refocus", line="", result="pending_cleared", reason=reason)
         self.interrupted.set()
         self._log("interrupt", reason=reason)
+
+    def steer(self, text: str) -> None:
+        """The user changed the request while this task runs ("no, the other
+        one"). The plan written before it is stale: its lines that have not
+        run are dropped (`_stopping`), the reply streaming now is cut, and
+        the next turn plans from the screen as it is, told what already ran.
+        Nothing that ran is undone. The words join the task, so the safety
+        gate and the done check read them as they read the request."""
+        self.corrections.append(text)
+        self.task = self._steered_task()
+        self._log("steer", corrections=len(self.corrections))
+
+    def _steered_task(self) -> str:
+        base = self._base_task if self._base_task is not None else getattr(self, "task", "")
+        return base + "".join(f"\nThen the user said: {c}" for c in self.corrections)
+
+    def _stale_plan(self) -> bool:
+        """A correction came after the plan now running was written."""
+        return self._planned_steers != len(self.corrections)
+
+    def unplanned(self) -> list[str]:
+        """Corrections no turn planned on: the task ended before another turn."""
+        return self.corrections[self._planned_steers :]
 
     def add_utterance(self, text: str) -> None:
         """Final transcript. If the task started from a partial, upgrade it."""
@@ -1108,18 +1142,29 @@ class Brain:
             source=cmd.as_written,
         )
 
+    def _halted(self) -> bool:
+        """The kill switch or an interrupt is set, or a correction made the plan stale."""
+        return self.killswitch.stopped or self.interrupted.is_set() or self._stale_plan()
+
     def _stopping(self) -> bool:
-        """The kill switch or an interrupt is set, outside the move back and
-        release that let go of a held mouse button (those run after a stop)."""
-        return (self.killswitch.stopped or self.interrupted.is_set()) and not self._releasing
+        """The kill switch or an interrupt is set, or a correction made the
+        plan stale, outside the move back and release that let go of a held
+        mouse button (those run after a stop)."""
+        return self._halted() and not self._releasing
+
+    def _skip_why(self) -> str:
+        if self._stale_plan() and not (self.killswitch.stopped or self.interrupted.is_set()):
+            return "the user changed the request"
+        return "interrupted"
 
     def _skip_stopped(self, cmd: Command, timing: ActionTiming, held: set[str] | None = None) -> None:
         """The run stopped while this line waited for the gate (the decider,
         or the user's answer): it is not sent. Not a failure or a denial, so
         an interrupt stays an interrupt and does not become a stop. `held` is
         the gate's held keys before this line's finalize."""
+        why = self._skip_why()
         timing.dispatched_t = self.clock.now()
-        timing.extra["skipped"] = "interrupted"
+        timing.extra["skipped"] = "steered" if why != "interrupted" else "interrupted"
         if held is not None and held != self.gate.held:
             # finalize counted a hold (or a release) that never reached the OS.
             self.gate.held.clear()
@@ -1131,7 +1176,7 @@ class Brain:
         if cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             self._planned_held.discard("mouse")  # the button never went down
         self._not_run(cmd)
-        self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
+        self.confirmed.append(f"{cmd.as_written} (skipped: {why})")
         self.print(f"  SKIPPED {cmd.raw}: stopped before it was sent")
         self._log("stop_skipped", line=cmd.raw)
         self._finish_timing(timing)
@@ -1351,7 +1396,7 @@ class Brain:
         for `assessment`; a fast line checked again gets the same keywords."""
         if self._stopping():
             self._not_run(cmd)
-            self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
+            self.confirmed.append(f"{cmd.as_written} (skipped: {self._skip_why()})")
             if assessment is not None:
                 assessment.cancel()
             return
@@ -1427,6 +1472,12 @@ class Brain:
             )
         else:
             verdict = await self._finalize(cmd, await assessment)
+        if verdict.action == "deny" and verdict.answer == "unanswered" and self._stale_plan():
+            # It waited for an approval and the user changed the request
+            # meanwhile, which closed the approval: a line of the old plan,
+            # dropped like the others, not refused (that would end the task).
+            self._skip_stopped(cmd, timing, held)
+            return
         self._verdict = verdict
         timing.extra["verdict"] = verdict.action
         if verdict.fast:
@@ -1568,7 +1619,7 @@ class Brain:
 
         async def dispatch(line: str) -> bool:
             nonlocal sub_index
-            if self.killswitch.stopped or self.interrupted.is_set():
+            if self._halted():
                 return False
             f = self.ring.newest() or frame
             sub = parse_line(line, width=f.width, height=f.height)
@@ -1598,7 +1649,7 @@ class Brain:
             instruction,
             frames=self.ring,
             dispatch=dispatch,
-            should_stop=lambda: self.killswitch.stopped or self.interrupted.is_set(),
+            should_stop=self._halted,
             stop_after_press=self.cfg.dry_run,
         )
         timing.dispatched_t = self.clock.now()
@@ -1783,6 +1834,11 @@ class Brain:
                 f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
             )
         cursor_px = self._cursor_px(frame)
+        if self._stale_plan():
+            # From here to the request no await: a correction that comes
+            # later makes this turn's plan stale in its turn.
+            self._planned_steers = len(self.corrections)
+            self.feedback.append(STEERED_NOTE)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         parts = dict(
             task=self.task,
@@ -1948,7 +2004,7 @@ class Brain:
         try:
             async for raw_chunk in stream:
                 now = self.clock.now()
-                if self.killswitch.stopped or self.interrupted.is_set():
+                if self._halted():
                     stopped = True
                     break
                 # Each part of the reply once, in order: a repeated or
@@ -2447,7 +2503,8 @@ class Brain:
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
     async def _run(self, task: str) -> RunResult:
-        self.task = task
+        self._base_task = task
+        self.task = self._steered_task()
         self._before = None
         self._misses = 0
         self._convo = []
@@ -2497,6 +2554,7 @@ class Brain:
             early = None
             if (
                 self._turn_mutated
+                and not self._stale_plan()  # a correction waits for this turn: the old request is not the task
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and self.cfg.early_done_threshold is not None
@@ -2506,6 +2564,7 @@ class Brain:
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
+                steers0 = len(self.corrections)  # one that comes during the check: not done after all
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
@@ -2527,7 +2586,7 @@ class Brain:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     raise
-                if p is not None and p >= self.cfg.early_done_threshold:
+                if p is not None and p >= self.cfg.early_done_threshold and len(self.corrections) == steers0:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
@@ -2609,6 +2668,13 @@ class Brain:
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
+            if self._stale_plan():
+                # The user changed the request during this turn: a done or a
+                # question it wrote was about the old request. Plan again.
+                self._done_summary = None
+                self._log("steered", turn=turn)
+                await self._settle()
+                continue
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
                 # Nothing changed on screen, so there is nothing to verify.

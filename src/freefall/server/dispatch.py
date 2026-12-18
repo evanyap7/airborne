@@ -685,10 +685,14 @@ class SessionBrain(Brain):
             # Guide mode refuses acting lines before they get a command id.
             return await Brain._dispatch(self, cmd, timing, frame, assessment, plan)
         s = self.executor.s
-        if (self.interrupted.is_set() or self.killswitch.stopped) and not self._releasing:
+        if self._stopping():
             self._not_run(cmd)
             if assessment:
                 assessment.cancel()
+            if self._skip_why() != "interrupted":
+                # A line of a plan the user's correction replaced: the next
+                # turn is told it never ran.
+                self.confirmed.append(f"{cmd.as_written} (skipped: {self._skip_why()})")
             return
         if self.refuses_draw(cmd, timing, assessment):
             return  # over a limit or not drawable on this client: no command id, the run goes on
