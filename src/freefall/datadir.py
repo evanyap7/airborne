@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .app_notes import FILE_NAME as NOTES_FILE
+from .spend import FILE_NAME as SPEND_FILE
 
 TASKS_FILE = "tasks.sqlite"
 CATALOG_DIR = "catalog"
@@ -159,6 +160,9 @@ def stores(data_dir: str | Path) -> list[Store]:
         out.append(
             Store(CATALOG_DIR + "/", f"{lists} saved model list(s)", _tree_size(catalog), _catalog_problem(catalog))
         )
+    spend = folder / SPEND_FILE
+    if spend.exists():
+        out.append(Store(SPEND_FILE, "daily cost totals (amounts and token counts only)", _tree_size(spend)))
     runs = folder / RUNS_DIR
     if runs.is_dir():
         logs = [p for p in runs.iterdir() if p.is_file() and LOG_NAME.fullmatch(p.name)]

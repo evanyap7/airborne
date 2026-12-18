@@ -44,6 +44,14 @@ def test_every_store_is_listed_with_its_size(tmp_path):
     assert "B" in text  # a size, not just a name
 
 
+def test_the_daily_cost_totals_are_listed(tmp_path):
+    from freefall.pricing import Spend
+    from freefall.spend import SpendTally
+
+    SpendTally.in_data_dir(tmp_path).add(Spend())
+    assert "spend.json" in joined(datadir.report(tmp_path)) and "daily cost totals" in joined(datadir.report(tmp_path))
+
+
 def test_a_notes_file_that_cannot_be_read_is_named(tmp_path):
     (tmp_path / "app-notes.json").write_text('{"version": 1, "apps": {"Mail": [')
     text = joined(datadir.report(tmp_path))
