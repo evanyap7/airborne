@@ -3,6 +3,7 @@ which requests count, which folder a spoken project name picks, which
 commands are refused, and the one sentence the user hears at the end."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -265,6 +266,16 @@ def test_the_program_is_found_on_the_path_or_must_be_an_executable_file(tmp_path
     assert handoff.find_program("no-such-agent-here", {"PATH": str(tmp_path)}) is None
     # A relative PATH entry (the working folder) is never searched.
     assert handoff.find_program("agent", {"PATH": "."}) is None
+
+
+def test_a_folder_that_holds_the_home_folder_is_refused(tmp_path, monkeypatch):
+    home = tmp_path / "Users" / "me"
+    project = home / "projects" / "airborne"
+    project.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert handoff.check_folder(Folder("airborne", str(project))) is None
+    for wide in (home, tmp_path / "Users", Path("/")):
+        assert "home folder" in handoff.check_folder(Folder("x", str(wide)))
 
 
 def test_agent_names_for_the_spoken_summary():

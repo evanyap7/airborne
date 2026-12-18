@@ -352,12 +352,20 @@ def agent_name(command) -> str:
     return {"claude": "Claude Code", "codex": "Codex"}.get(program.lower(), program or "The coding agent")
 
 
+def _holds(folder: str, inner: str) -> bool:
+    """`folder` is `inner` or a folder above it (/Users holds /Users/me)."""
+    try:
+        return os.path.commonpath([folder, inner]) == folder
+    except ValueError:  # Windows: another drive
+        return False
+
+
 def check_folder(folder: Folder) -> str | None:
     """Why the agent may not run in `folder`, or None."""
     path = os.path.realpath(folder.path)
     if not os.path.isdir(path):
         return f"The folder for {folder.name} is missing ({folder.path}). Fix it in {WHERE}."
-    if path in ("/", os.path.realpath(str(Path.home()))):
+    if path == os.path.dirname(path) or _holds(path, os.path.realpath(str(Path.home()))):
         return f"The folder for {folder.name} is your whole disk or home folder. List a project folder in {WHERE}."
     return None
 
