@@ -95,3 +95,17 @@ def test_it_is_off_unless_the_user_turns_it_on(monkeypatch, tmp_path):
     assert Config().log_outcomes is False
     assert Session(Config(data_dir=str(tmp_path))).outcomes is None
     assert Session(Config(data_dir=str(tmp_path), log_outcomes=True)).outcomes.path == tmp_path / "outcomes.jsonl"
+
+
+def test_a_turn_records_what_the_cache_served_and_stored(tmp_path):
+    # With a cache, tokens_in is only the part read at full price.
+    from types import SimpleNamespace
+
+    from freefall.server.dispatch import SessionBrain
+
+    log = OutcomeLog(tmp_path / "o.jsonl", "s")
+    brain = SimpleNamespace(telemetry=None, executor=SimpleNamespace(s=SimpleNamespace(outcomes=log)))
+    counts = dict(input_tokens=40, output_tokens=9, cache_read_tokens=900, cache_write_tokens=60)
+    SessionBrain._log(brain, "turn_done", turn=3, text="click 1 1", **counts)
+    (row,) = rows(tmp_path / "o.jsonl")
+    assert (row["tokens_in"], row["tokens_cached"], row["tokens_stored"]) == (40, 900, 60)

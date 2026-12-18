@@ -38,6 +38,8 @@ def measure(rows: list[dict]) -> dict:
         approvals=sum(r.get("asked") is True for r in rows),
         tokens_in=sum(r.get("tokens_in", 0) for r in rows),
         tokens_out=sum(r.get("tokens_out", 0) for r in rows),
+        tokens_cached=sum(r.get("tokens_cached", 0) for r in rows),
+        tokens_stored=sum(r.get("tokens_stored", 0) for r in rows),
         why=next((r.get("why") or r["error"] for r in rows if "error" in r and "ran" not in r), None),
     )
 
@@ -50,11 +52,14 @@ def summary(runs: list[dict]) -> str:
         why = next((r["why"] for r in mine if not r["worked"] and r["why"]), "")
         lines.append(f"{name:16} {sum(r['worked'] for r in mine)}/{len(mine)}  {why}".rstrip())
     good = sum(r["worked"] for r in runs)
+    # Cards saved before the cache was counted have neither of these.
+    cached, stored = (sum(r.get(k, 0) for r in runs) for k in ("tokens_cached", "tokens_stored"))
+    cache = f" (and {cached} from the cache, {stored} stored in it)" if cached or stored else ""
     silent = sum(not r["worked"] and r["state"] != "done" and not r["why"] for r in runs)
     lines.append(
         f"{good} of {len(runs)} worked ({good / len(runs):.0%}), median {statistics.median(r['seconds'] for r in runs):.1f} s, "
         f"{sum(r['approvals'] for r in runs)} approvals asked, {silent} ended without a reason, "
-        f"{sum(r['tokens_in'] for r in runs)} tokens in and {sum(r['tokens_out'] for r in runs)} out"
+        f"{sum(r['tokens_in'] for r in runs)} tokens in{cache} and {sum(r['tokens_out'] for r in runs)} out"
     )
     return "\n".join(lines)
 

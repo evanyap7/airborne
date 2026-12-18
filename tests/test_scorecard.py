@@ -116,3 +116,18 @@ def test_a_first_run_needs_the_log_setting_not_an_earlier_log(card, monkeypatch,
     seen = answers(card, monkeypatch, tmp_path, logs=False)
     assert card.main(["--paid", "--only", "open-site", "--runs", "1"]) == 1
     assert seen == [] and "log_outcomes = true" in capsys.readouterr().err
+
+
+def test_tokens_the_cache_served_and_stored_are_counted_apart(card):
+    # They are billed at other rates than tokens_in, so cost needs all three.
+    rows = [dict(turn=1, tokens_in=40, tokens_out=9, tokens_stored=960), dict(turn=2, tokens_in=50, tokens_cached=960)]
+    got = card.measure(rows)
+    assert (got["tokens_in"], got["tokens_cached"], got["tokens_stored"]) == (90, 960, 960)
+    run = dict(got, id="a", seconds=2.0, worked=True, state="done")
+    assert "90 tokens in (and 960 from the cache, 960 stored in it) and 9 out" in card.summary([run])
+
+
+def test_a_card_from_before_the_cache_counts_still_shows(card):
+    old = dict(id="a", seconds=2.0, approvals=0, tokens_in=10, tokens_out=1, steps=1, failed_steps=0)
+    text = card.summary([dict(old, worked=True, state="done", why=None)])
+    assert "10 tokens in and 1 out" in text

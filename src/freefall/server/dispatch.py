@@ -546,7 +546,15 @@ class SessionBrain(Brain):
         Brain._log(self, type_, **fields)
         outcomes = getattr(self.executor.s, "outcomes", None)
         if type_ == "turn_done" and outcomes is not None:
-            outcomes.write(turn=fields["turn"], tokens_in=fields["input_tokens"], tokens_out=fields["output_tokens"])
+            # With a cache, tokens_in is only what was read at full price:
+            # what the cache served and stored is billed at other rates.
+            outcomes.write(
+                turn=fields["turn"],
+                tokens_in=fields["input_tokens"],
+                tokens_out=fields["output_tokens"],
+                tokens_cached=fields.get("cache_read_tokens"),
+                tokens_stored=fields.get("cache_write_tokens"),
+            )
 
     async def _run(self, task):
         # A scripted planner has one script, for the screen: nothing to ask it.
