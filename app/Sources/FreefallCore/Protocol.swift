@@ -390,10 +390,11 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     /// The app's on-device transcript of a push to talk the brain could not
     /// transcribe: handled as speech (docs/PROTOCOL.md).
     public var spoken: Bool? = nil
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil) {
+    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, routineOnly: Bool? = nil) {
         self.text = text
         self.replay = replay
         self.spoken = spoken
+        self.routine_only = routineOnly
     }
 }
 
@@ -633,12 +634,23 @@ public struct RoutineStep: Codable, Equatable, Sendable {
     public var role: String?
     public var label: String?
     public var word: Int?
+    public init(action: String, role: String? = nil, label: String? = nil, word: Int? = nil) {
+        self.action = action
+        self.role = role
+        self.label = label
+        self.word = word
+    }
 }
 
 public struct RoutinePlan: Codable, Equatable, Sendable {
     public var request: String
     public var target: String
     public var steps: [RoutineStep]
+    public init(request: String, target: String, steps: [RoutineStep]) {
+        self.request = request
+        self.target = target
+        self.steps = steps
+    }
 }
 
 public struct NamedRoutine: Codable, Equatable, Sendable {
@@ -686,6 +698,9 @@ public struct DayCost: Codable, Equatable, Sendable {
 
 public struct TaskUpdated: Codable, Equatable, Sendable {
     public var routine: RoutinePlan? = nil
+    /// The user said "save that as <name>" right after this task: save
+    /// `routine` under this name. Only with `routine`.
+    public var save_as: String? = nil
     public var task_id: String
     public var state: String
     public var title: String
@@ -731,6 +746,7 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
         // A cost the app cannot read is left out, never a reason to drop the update.
         cost = try? c.decode(TaskCost.self, forKey: .cost)
         today = try? c.decode(DayCost.self, forKey: .today)
+        save_as = try? c.decode(String.self, forKey: .save_as)
     }
 }
 
