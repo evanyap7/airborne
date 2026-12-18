@@ -1049,7 +1049,9 @@ public final class Executor {
                 return out
             }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
-                                      axInsert: { self.axType(text, app: app, planned: []) },
+                                      // The app in front gets keys, as a plain `type` does:
+                                      // text written through Accessibility may not count as typed.
+                                      axInsert: { self.frontmostPID() == pid ? nil : self.axType(text, app: app, planned: []) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
             return out
