@@ -19,6 +19,7 @@ provider's cache) and tokens_stored (written to it). Honesty rules:
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -135,3 +136,20 @@ class Spend:
             local=self.turns > 0 and self.local_turns == self.turns,
             **self.tokens,
         )
+
+
+def dollars(usd: float) -> str:
+    """$1.23 from a dollar up; below it two significant digits, so a sub-cent
+    amount still says something: $0.043, $0.0012. Same as the app's
+    CostText.dollars."""
+    if usd <= 0:
+        return "$0"
+    if usd >= 0.995:
+        return f"${usd:.2f}"
+    places = min(8, max(2, 1 - math.floor(math.log10(usd))))
+    text = f"{usd:.{places}f}"
+    if float(text) == 0:
+        return "under $0.00000001"
+    whole, frac = text.split(".")
+    frac = frac[:2] + frac[2:].rstrip("0")
+    return f"${whole}.{frac}"

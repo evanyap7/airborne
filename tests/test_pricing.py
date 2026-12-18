@@ -91,3 +91,24 @@ def test_a_missing_table_prices_nothing_and_breaks_nothing(monkeypatch, tmp_path
         monkeypatch.undo()
         pricing._table.cache_clear()
     assert turn_usd("anthropic:claude-haiku-5-5", tokens_in=10) is not None
+
+
+@pytest.mark.parametrize(
+    "usd, text",
+    [
+        (0, "$0"),
+        (0.001, "$0.001"),
+        (0.00123, "$0.0012"),
+        (0.0000004, "$0.0000004"),
+        (0.04, "$0.04"),
+        (0.043, "$0.043"),
+        (0.1, "$0.10"),
+        (0.999, "$1.00"),
+        (1.234, "$1.23"),
+        (12.5, "$12.50"),
+        (1e-12, "under $0.00000001"),
+    ],
+)
+def test_sub_cent_amounts_keep_two_significant_digits(usd, text):
+    # The app shows the same text (CostText.dollars, app/Tests CostTextTests).
+    assert pricing.dollars(usd) == text
