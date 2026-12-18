@@ -72,6 +72,16 @@ LET_GO_TIMEOUT_S = 3.0
 # The Return (or keypad Enter) that closed the prompt can reach the monitor's
 # callback a little late: for ANSWER_GRACE_S after the prompt closes only
 # those keys are still the answer; any other key is a takeover.
+# A planner that keeps a conversation (Claude) is sent the task's earlier
+# turns with each request. This is the most it carries: past it the
+# conversation starts again from the current screen. Turns are never dropped
+# from the middle, because the earlier ones must go back exactly as they were.
+CONVO_TURNS = 12
+EARLIER_TURNS_NOTE = (
+    "The earlier turns of this task are above, with what you did in each. Their screenshots, coordinates "
+    "and element numbers are old: only the screenshot and lists in this message show the screen now.\n"
+)
+
 ANSWER_KEY = "user key_down"
 ANSWER_GRACE_S = 0.1
 RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
@@ -508,6 +518,11 @@ class Brain:
         self._verdict: Verdict | None = None  # the last line's, read when it is refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         self._misses = 0  # actions in a row that changed nothing on screen
+        # The task's finished turns, for a planner that keeps a conversation:
+        # user and assistant messages in order, and the provider and fixed
+        # instructions they were sent under.
+        self._convo: list[Message] = []
+        self._convo_key: tuple[str, str] | None = None
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
         # line went past a limit (the rest of the turn is skipped).
@@ -1810,7 +1825,18 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
-        messages = [Message("system", prompt), Message("user", context)]
+        # One conversation per task: the earlier turns go back exactly as
+        # they were and the new screen is added at the end. Different fixed
+        # instructions (the element list came or went) or a very long task
+        # start it again, since neither can be changed under kept turns.
+        keeps = bool(getattr(self.provider, "keeps_conversation", False))
+        convo_key = (self.provider.name, prompt)
+        if not keeps or convo_key != self._convo_key or len(self._convo) > 2 * CONVO_TURNS:
+            self._convo = []
+        self._convo_key = convo_key
+        if self._convo:
+            context, logged = EARLIER_TURNS_NOTE + context, EARLIER_TURNS_NOTE + logged
+        messages = [Message("system", prompt), *self._convo, Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
@@ -1823,6 +1849,7 @@ class Brain:
             request_t=request_t,
             context=logged,
             elements=len(table) if table else 0,
+            earlier_turns=len(self._convo) // 2,
         )
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
@@ -1854,7 +1881,8 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
-        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
+        asks = {"cache": True} if keeps else {}
+        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens, **asks)
         line_start: float | None = None
         stopped = False
         text_parts: list[str] = []
@@ -1911,6 +1939,7 @@ class Brain:
                     done_queued = True
 
         guard = StreamGuard()
+        kept_reply = None  # the reply's own blocks, from a planner that keeps a conversation
         try:
             async for raw_chunk in stream:
                 now = self.clock.now()
@@ -1941,6 +1970,7 @@ class Brain:
                 else:
                     parser.feed(chunk)
             else:
+                kept_reply = getattr(self.provider, "reply", None)
                 if guard.missing:
                     # A gap that was never filled: the lines after it never run.
                     self.print(f"reply incomplete: {guard.missing} chunk(s) arrived after a gap that never filled")
@@ -1990,6 +2020,20 @@ class Brain:
                     await aclose()
                 except Exception:
                     pass
+        said = "".join(text_parts)
+        if keeps and said.strip():
+            # The turn joins the conversation only now that its request has
+            # finished: one that failed is planned again and leaves nothing.
+            # A reply stopped part way is kept as the text that arrived.
+            # Its blocks go back only when they are the words read here:
+            # they are signed for one exact reply.
+            blocks = None if stopped else kept_reply
+            if blocks and "".join(b.get("text", "") for b in blocks if b.get("type") == "text") != said:
+                blocks = None
+            self._convo += [
+                Message("user", context, images=tuple(images)),
+                Message("assistant", said, blocks=blocks),
+            ]
         pt = getattr(self.provider, "timing", None)
         ttft = None
         if pt is not None and pt.first_token_at is not None:
@@ -2003,6 +2047,8 @@ class Brain:
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
+            cache_read_tokens=getattr(pt, "cache_read_tokens", None),
+            cache_write_tokens=getattr(pt, "cache_write_tokens", None),
             repeated_chunks=guard.repeats,
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
@@ -2398,6 +2444,7 @@ class Brain:
         self.task = task
         self._before = None
         self._misses = 0
+        self._convo = []
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:
