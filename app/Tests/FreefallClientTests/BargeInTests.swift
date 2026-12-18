@@ -156,3 +156,21 @@ final class FakeSynth: SpeechSynthesizing {
         #expect(fallback.spoken.isEmpty)
     }
 }
+
+/// The voice says the first sentence of a reply; the bubble keeps it all.
+@Suite struct FirstSentenceTests {
+    @MainActor @Test func onlyTheFirstSentenceOfASayLineIsSpoken() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        var shown: [String] = []
+        s.events.say = { shown.append($0) }
+        let reply = "Saved it to ~/Documents/notes.txt. I also opened https://example.com/a/b for you."
+        s.handle(Envelope(type: EventType.say, ts: 0, data: ["text": .string(reply)]))
+        #expect(fake.spoken == ["Saved it to notes.txt."])
+        #expect(shown == [reply])  // the full text is still shown
+        // A reply that is only code says nothing.
+        s.handle(Envelope(type: EventType.say, ts: 0, data: ["text": .string("```\nls -la\n```")]))
+        #expect(fake.spoken.count == 1)
+    }
+}

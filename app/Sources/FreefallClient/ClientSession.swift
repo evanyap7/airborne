@@ -1217,9 +1217,11 @@ public final class ClientSession {
     }
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
+    /// The bubble shows the whole text; the voice says its first sentence
+    /// (SpokenLine: short, no code, paths or web addresses spelled out).
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        if live == nil, !stopped, let spoken = SpokenLine.of(text) { speaker?.speak(spoken) }
         events.say(text)
     }
 
