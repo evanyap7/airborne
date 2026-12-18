@@ -273,6 +273,8 @@ To run the brain yourself (another port, a remote machine, your own keys from th
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
+**What a task costs.** Under Recent, the popover says what the last task cost and what today cost so far, for example "Last task: $0.001. Today: $0.04." History shows each task's cost. The prices are the planner model's list prices, from `src/freefall/prices.json`, the same table `scripts/scorecard.py` uses. The safety check and speech are not counted. A model with no known price shows its token counts instead of a dollar figure, and a model on your Mac is free. Today's total is kept in `~/.freefall/spend.json` (amounts and token counts only), whether or not `log_outcomes` is on.
+
 **Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
 
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/freefall/config.toml`:

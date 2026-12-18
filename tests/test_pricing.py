@@ -78,7 +78,8 @@ def test_a_model_on_this_computer_is_free():
 
 
 def test_missing_counts_are_zero_and_other_rows_are_skipped():
-    spend = Spend.of([dict(ran="click", ok=True), dict(turn=1, model="openai:gpt-6-luna", tokens_in=None), dict(task="done")])
+    rows = [dict(ran="click", ok=True), dict(turn=1, model="openai:gpt-6-luna", tokens_in=None), dict(task="done")]
+    spend = Spend.of(rows)
     assert spend.turns == 1 and spend.usd == 0
 
 
