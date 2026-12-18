@@ -7,6 +7,10 @@ import Foundation
 /// no network. The optional cloud voice uses the OpenAI key the app already
 /// keeps for the brain, streams PCM and starts playing on the first chunk.
 /// It is off by default and falls back to the on-device voice without a key.
+/// The VoiceStudio voice sends the line to VoiceStudio's OpenAI-compatible
+/// endpoint on this Mac (127.0.0.1, no key): one of its saved voices, more
+/// human than the system voices but slower to start. While VoiceStudio is
+/// not open, the on-device voice speaks.
 /// `stop()` silences either engine at once (talk shortcut, Esc).
 public protocol SpeechEngine: AnyObject {
     var name: String { get }
@@ -21,6 +25,7 @@ public struct SpeechSettings: Equatable, Sendable {
     public enum Engine: String, CaseIterable, Sendable {
         case system  // on-device, default
         case openai  // cloud, optional
+        case voicestudio  // VoiceStudio on this Mac, optional
     }
 
     /// Spoken replies are opt-in: off unless the user turned them on.
@@ -40,6 +45,14 @@ public struct SpeechSettings: Equatable, Sendable {
     }
 
     public static let cloudVoices = ["alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
+
+    /// VoiceStudio's backend port is fixed (its config/app.json).
+    public static let voiceStudioEndpoint = URL(string: "http://127.0.0.1:3900/v1/audio/speech")!
+    /// The warm, low voice VoiceStudio ships with.
+    public static let voiceStudioDefaultVoice = "demo0001"
+    /// OmniVoice's quality preset is 32 steps: about 25 s for a short line on
+    /// an Apple silicon Mac. 8 speaks the same line in about 4 s.
+    public static let voiceStudioSteps = 8
 }
 
 public enum Speech {
@@ -48,6 +61,9 @@ public enum Speech {
     public static func make(_ s: SpeechSettings, openAIKey: () -> String?) -> SpeechEngine? {
         guard s.enabled else { return nil }
         let local = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
+        if s.engine == .voicestudio {
+            return OpenAISpeech.voiceStudio(voice: s.voice ?? SpeechSettings.voiceStudioDefaultVoice, rate: s.rate, fallback: local)
+        }
         if s.engine == .openai, let key = openAIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             let voice = s.voice.flatMap { SpeechSettings.cloudVoices.contains($0) ? $0 : nil } ?? "alloy"
             return OpenAISpeech(key: key, voice: voice, rate: s.rate, fallback: local)
@@ -171,7 +187,7 @@ public protocol PCMSink: AnyObject {
 extension VoicePlayer: PCMSink {}
 
 public final class OpenAISpeech: SpeechEngine {
-    public let name = "openai"
+    public let name: String
     public static let endpoint = URL(string: "https://api.openai.com/v1/audio/speech")!
     public static let model = "gpt-4o-mini-tts"
     /// 100 ms of PCM16 at 24 kHz: the first chunk played, and each after it.
@@ -180,7 +196,15 @@ public final class OpenAISpeech: SpeechEngine {
     /// Bytes of the response body as they arrive; throws on a non-2xx status.
     public typealias Fetch = (URLRequest) -> AsyncThrowingStream<Data, Error>
 
-    let key: String
+    /// Nil: no Authorization header (VoiceStudio on this Mac).
+    let key: String?
+    let endpoint: URL
+    let model: String
+    /// More body fields, such as VoiceStudio's `num_step`.
+    let extra: [String: Any]
+    let timeout: TimeInterval
+    /// Who speaks, in error messages: "cloud voice" or "VoiceStudio".
+    let label: String
     let voice: String
     let speed: Double
     let sink: PCMSink
@@ -194,9 +218,17 @@ public final class OpenAISpeech: SpeechEngine {
     private var worker: Task<Void, Never>?
     private var generation = 0
 
-    public init(key: String, voice: String = "alloy", rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
-                fallback: SpeechEngine? = nil, fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) {
+    public init(key: String?, voice: String = "alloy", rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
+                fallback: SpeechEngine? = nil, fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch,
+                endpoint: URL = OpenAISpeech.endpoint, model: String = OpenAISpeech.model, extra: [String: Any] = [:],
+                timeout: TimeInterval = 20, name: String = "openai", label: String = "cloud voice") {
         self.key = key
+        self.endpoint = endpoint
+        self.model = model
+        self.extra = extra
+        self.timeout = timeout
+        self.name = name
+        self.label = label
         self.voice = voice
         // 0.5 -> 1x; 0 -> 0.5x; 1 -> 2x (the API takes 0.25...4).
         self.speed = pow(2, (min(1, max(0, rate)) - 0.5) * 2)
@@ -205,14 +237,27 @@ public final class OpenAISpeech: SpeechEngine {
         self.fetch = fetch
     }
 
+    /// VoiceStudio on this Mac: its OmniVoice engine, the saved voice
+    /// `voice` (a profile id or name), PCM at 24 kHz like OpenAI's.
+    public static func voiceStudio(voice: String, rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
+                                   fallback: SpeechEngine? = nil,
+                                   fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) -> OpenAISpeech {
+        OpenAISpeech(key: nil, voice: voice, rate: rate, sink: sink, fallback: fallback, fetch: fetch,
+                     endpoint: SpeechSettings.voiceStudioEndpoint, model: "omnivoice",
+                     extra: ["num_step": SpeechSettings.voiceStudioSteps],
+                     // The first line after VoiceStudio opens loads the model too.
+                     timeout: 45, name: "voicestudio", label: "VoiceStudio")
+    }
+
     public func request(for text: String) -> URLRequest {
-        var r = URLRequest(url: Self.endpoint)
+        var r = URLRequest(url: endpoint)
         r.httpMethod = "POST"
-        r.timeoutInterval = 20
-        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        r.timeoutInterval = timeout
+        if let key { r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["model": Self.model, "input": text, "voice": voice, "response_format": "pcm",
+        var body: [String: Any] = ["model": model, "input": text, "voice": voice, "response_format": "pcm",
                                    "speed": (speed * 100).rounded() / 100]
+        body.merge(extra) { mine, _ in mine }
         r.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         return r
     }
@@ -276,7 +321,7 @@ public final class OpenAISpeech: SpeechEngine {
                 if even > 0 { sink.play(pending.prefix(even)); played = true }
             } catch {
                 guard current(gen) else { return }
-                onError?("cloud voice failed: \(Self.describe(error)); using the on-device voice")
+                onError?("\(label) failed: \(Self.describe(error)); using the on-device voice")
                 if !played { fallback?.speak(text) }
             }
         }
@@ -316,5 +361,30 @@ public final class OpenAISpeech: SpeechEngine {
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+}
+
+// MARK: - VoiceStudio's saved voices
+
+public enum VoiceStudio {
+    static let voicesURL = URL(string: "http://127.0.0.1:3900/v1/audio/voices")!
+
+    /// The saved voices (profiles) in a `/v1/audio/voices` answer, without the
+    /// OpenAI voice names VoiceStudio also lists (those all play its default).
+    public static func voices(from data: Data) -> [(id: String, name: String)] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = root["voices"] as? [[String: Any]] else { return [] }
+        return list.compactMap { v in
+            guard v["type"] as? String == "profile", let id = v["id"] as? String else { return nil }
+            return (id, (v["name"] as? String) ?? id)
+        }
+    }
+
+    /// The saved voices, for the Settings picker; empty while VoiceStudio is not open.
+    public static func voices() async -> [(id: String, name: String)] {
+        var r = URLRequest(url: voicesURL)
+        r.timeoutInterval = 3
+        guard let (data, _) = try? await URLSession.shared.data(for: r) else { return [] }
+        return voices(from: data)
     }
 }

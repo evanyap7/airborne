@@ -21,6 +21,8 @@ struct SettingsView: View {
     }
 
     @ObservedObject var state: AppState
+    /// VoiceStudio's saved voices, read when its engine is picked.
+    @State private var studioVoices: [(id: String, name: String)] = []
     @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
@@ -407,18 +409,30 @@ struct SettingsView: View {
                 Picker("Voice engine", selection: $state.voiceEngine) {
                     Text("On this Mac").tag(SpeechSettings.Engine.system)
                     Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                    Text("VoiceStudio (this Mac)").tag(SpeechSettings.Engine.voicestudio)
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
+                .task(id: state.voiceEngine) {
+                    if state.voiceEngine == .voicestudio { studioVoices = await VoiceStudio.voices() }
+                }
                 Picker("Voice", selection: $state.voiceName) {
                     Text("Default").tag("")
                     if state.voiceEngine == .system {
                         ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
+                    } else if state.voiceEngine == .voicestudio {
+                        ForEach(studioVoices, id: \.id) { v in Text(v.name).tag(v.id) }
                     } else {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
                     }
                 }
                 .disabled(!state.voiceOn)
+                if state.voiceEngine == .voicestudio {
+                    Text(studioVoices.isEmpty
+                         ? "Open VoiceStudio to hear its voices. Until it is open, replies use the voice on this Mac."
+                         : "Spoken by VoiceStudio on this Mac: more human, a few seconds slower to start. Nothing leaves the Mac.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
                 HStack {
                     Text("Rate").accessibilityHidden(true)
                     Spacer()
