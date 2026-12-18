@@ -66,6 +66,28 @@ def _not_my_own_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config, "CONFIG_PATHS", [p for p in config.CONFIG_PATHS if p == config.CWD_CONFIG])
 
 
+@pytest.fixture(autouse=True)
+def _no_spend_in_my_data_folder(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Every session keeps today's cost total in its data folder (spend.py),
+    and most tests run on the default one, this person's ~/.freefall: a test
+    counts in a folder of its own instead. Other folders are left as given."""
+    from pathlib import Path
+
+    from freefall import config, spend
+
+    real = spend.SpendTally.in_data_dir.__func__
+    home = Path(config.Config().data_dir).expanduser().resolve()
+    spare: list[Path] = []
+
+    def in_data_dir(cls, data_dir):
+        if Path(data_dir).expanduser().resolve() == home:
+            spare[:] = spare or [tmp_path_factory.mktemp("data")]
+            data_dir = spare[0]
+        return real(cls, data_dir)
+
+    monkeypatch.setattr(spend.SpendTally, "in_data_dir", classmethod(in_data_dir))
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if sys.platform != "win32":
         return

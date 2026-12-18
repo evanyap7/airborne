@@ -107,3 +107,17 @@ confirmation and client acknowledgment. An unresolved step passes the
 original request and progress to the configured planner. A denial, a stop
 or an uncertain acknowledgment ends the run. Guide never acts. Clients
 without this capability keep the ordinary task flow.
+
+## Task cost
+
+The `task.updated` that ends a task which called a model can carry two
+optional fields. `cost` (`TaskCost`) is what the task's planner turns cost:
+`usd`, `local` and the token counts by kind. `today` (`DayCost`) is today's
+running total, this task included: `usd`, `tasks` and `unpriced_tokens`.
+
+`usd` is null for a model with no known price. Show its token counts, never
+a guessed amount. A model that runs on this computer has `local: true` and
+costs $0. Prices come from `src/freefall/prices.json`, the same table that
+`scripts/scorecard.py` uses. The safety checker, the done check and speech
+are not counted. The brain keeps the daily totals in `data_dir/spend.json`:
+amounts and token counts only. Clients that ignore both fields lose nothing.

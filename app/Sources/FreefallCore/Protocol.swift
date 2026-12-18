@@ -651,6 +651,39 @@ public struct NamedRoutine: Codable, Equatable, Sendable {
     }
 }
 
+/// What one task's planner turns cost (protocol TaskCost). `usd` is nil when
+/// the model has no known price: show the token counts, never a guess.
+public struct TaskCost: Codable, Equatable, Sendable {
+    public var usd: Double?
+    /// The model runs on this computer: it costs nothing.
+    public var local: Bool
+    public var tokens_in: Int
+    public var tokens_out: Int
+    public var tokens_cached: Int
+    public var tokens_stored: Int
+    public init(usd: Double?, local: Bool = false, tokensIn: Int = 0, tokensOut: Int = 0, tokensCached: Int = 0, tokensStored: Int = 0) {
+        self.usd = usd
+        self.local = local
+        self.tokens_in = tokensIn
+        self.tokens_out = tokensOut
+        self.tokens_cached = tokensCached
+        self.tokens_stored = tokensStored
+    }
+}
+
+/// Today's running total (protocol DayCost), the task it came with included.
+public struct DayCost: Codable, Equatable, Sendable {
+    public var usd: Double
+    public var tasks: Int
+    /// Tokens of turns whose model has no known price.
+    public var unpriced_tokens: Int
+    public init(usd: Double, tasks: Int, unpricedTokens: Int = 0) {
+        self.usd = usd
+        self.tasks = tasks
+        self.unpriced_tokens = unpricedTokens
+    }
+}
+
 public struct TaskUpdated: Codable, Equatable, Sendable {
     public var routine: RoutinePlan? = nil
     public var task_id: String
@@ -660,12 +693,18 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
     /// "user" when the user started it (typed, spoken, re-activated); "model"
     /// for a task the model added. Memory keeps only "user" tasks.
     public var origin: String?
-    public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil) {
+    /// On the update that ends a task that called a model.
+    public var cost: TaskCost?
+    public var today: DayCost?
+    public init(taskID: String, state: String, title: String, notes: [String]? = nil, origin: String? = nil,
+                cost: TaskCost? = nil, today: DayCost? = nil) {
         self.task_id = taskID
         self.state = state
         self.title = title
         self.notes = notes
         self.origin = origin
+        self.cost = cost
+        self.today = today
     }
 
     public var startedByUser: Bool { origin == "user" }
@@ -689,6 +728,9 @@ public struct TaskUpdated: Codable, Equatable, Sendable {
         }
         origin = try? c.decode(String.self, forKey: .origin)
         routine = try? c.decode(RoutinePlan.self, forKey: .routine)
+        // A cost the app cannot read is left out, never a reason to drop the update.
+        cost = try? c.decode(TaskCost.self, forKey: .cost)
+        today = try? c.decode(DayCost.self, forKey: .today)
     }
 }
 

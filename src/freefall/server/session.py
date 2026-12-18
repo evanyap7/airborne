@@ -42,6 +42,8 @@ from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..open_links import SCHEME
+from ..pricing import Spend
+from ..spend import SpendTally
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
@@ -288,7 +290,13 @@ class Session:
         self.modes = {"dry-run"}
         self.consent = False
         self._publish_lock = asyncio.Lock()
-        self._published_tasks: dict[int, tuple[str, bool, bool]] = {}
+        self._published_tasks: dict[int, tuple[str, bool, bool, bool]] = {}
+        # What each task's model turns cost: running (pricing.Spend, added to
+        # by the task's brains) until the task ends, then settled into today's
+        # total and kept as task.updated `cost` and `today`.
+        self.spend_tally = SpendTally.in_data_dir(cfg.data_dir)
+        self.costs: dict[int, Spend] = {}
+        self.settled_costs: dict[int, dict] = {}
         self._last_note_id = 0
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
@@ -1011,6 +1019,15 @@ class Session:
             d["outcome"] = None
         return d
 
+    def settle_cost(self, task_id):
+        """A task ended: add what its model turns cost to today's total, once.
+        A task that called no model (an instant command, a replayed routine
+        that needed no planner) has no cost and leaves the total alone."""
+        spend = self.costs.pop(task_id, None)
+        if spend is None or not spend.turns:
+            return
+        self.settled_costs[task_id] = dict(cost=spend.payload(), today=self.spend_tally.add(spend))
+
     async def publish_tasks(self, completed=None, candidate=None):
         if self.ws is None:
             return
@@ -1023,11 +1040,13 @@ class Session:
                     self._published_tasks.pop(key, None)
                 self._last_note_id = note_id
             for t in self.tasks.list():
-                version = (t.status, t.id in self.stopped, t.id in self.user_tasks)
+                version = (t.status, t.id in self.stopped, t.id in self.user_tasks, t.id in self.settled_costs)
                 routine = t.id == completed and candidate is not None
                 if not routine and self._published_tasks.get(t.id) == version:
                     continue
                 data = self.describe(t)
+                if (cost := self.settled_costs.get(t.id)) is not None:
+                    data.update(cost)  # `cost` and `today`, on the app's task.updated only
                 if routine and data["state"] == "done":
                     # Always sent, even when "done" already went out without it.
                     data["routine"] = candidate.payload()
@@ -1110,6 +1129,9 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )
+        if model is None:
+            b.model_spec = provider or cfg.provider
+            b.model_local = egress.is_local("provider", b.model_spec, cfg)
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:
@@ -1371,6 +1393,8 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
         if user:
             self.user_tasks.add(t.id)
+        b.cost = self.costs[t.id] = Spend()
+        self.settled_costs.pop(t.id, None)  # a re-activated task counts its new run only
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
         self.current = t.id
@@ -1454,6 +1478,7 @@ class Session:
         self.stopped.add(t.id)
         self.tasks.done(t.id)
         self.current = None
+        self.settle_cost(t.id)
         with suppress(Exception):  # a disconnected client must not mask cancellation
             await self.label("Listening")
             await self.publish_tasks()
@@ -1485,6 +1510,7 @@ class Session:
                                 raise ValueError("capture stopped")
                             hint = routines.handoff(b, routine)
                             b = self.planning = self.brain(planning=True)
+                            b.cost = self.costs.get(t.id)
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)
@@ -1548,6 +1574,7 @@ class Session:
         self.tasks.done(t.id)
         self.current = None
         self.follow_up(b, t)
+        self.settle_cost(t.id)
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
         self.start_queued()
@@ -2010,6 +2037,7 @@ class Session:
             if self.current:
                 self.stopped.add(self.current)
                 self.tasks.done(self.current)
+                self.settle_cost(self.current)
                 self.current = None
         finally:
             # Never leave the session busy for good, even when the caller is

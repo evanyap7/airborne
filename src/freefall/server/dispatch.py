@@ -542,6 +542,9 @@ def client_to_session(at, frame):
 
 class SessionBrain(Brain):
     recording: Recording | None = None
+    model_spec: str | None = None  # the planner spec, for the price of each turn
+    model_local = False  # the planner runs on this computer: its turns cost nothing
+    cost = None  # pricing.Spend of the task this brain plans, or None
     _recoveries = 0
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
@@ -555,21 +558,30 @@ class SessionBrain(Brain):
 
     def _log(self, type_, **fields):
         Brain._log(self, type_, **fields)
-        outcomes = getattr(self.executor.s, "outcomes", None)
-        if type_ == "turn_done" and outcomes is not None:
-            # With a cache, tokens_in is only what was read at full price:
-            # what the cache served and stored is billed at other rates.
-            outcomes.write(
-                turn=fields["turn"],
-                tokens_in=fields["input_tokens"],
-                tokens_out=fields["output_tokens"],
-                tokens_cached=fields.get("cache_read_tokens"),
-                tokens_stored=fields.get("cache_write_tokens"),
-            )
-        elif type_ == "turn_retry" and outcomes is not None:
+        if type_ == "turn_retry":
             # A turn planned once more after an empty reply or a model blip:
             # the reason in the log's own words, never the provider's text.
-            outcomes.write(retry=fields["turn"], why=error_reason("Model call failed: " + str(fields.get("error", ""))))
+            if (outcomes := getattr(self.executor.s, "outcomes", None)) is not None:
+                outcomes.write(retry=fields["turn"], why=error_reason("Model call failed: " + str(fields.get("error", ""))))
+            return
+        if type_ != "turn_done":
+            return
+        # With a cache, tokens_in is only what was read at full price:
+        # what the cache served and stored is billed at other rates.
+        # The same row prices the task (pricing.py) and the scorecard.
+        row = dict(
+            turn=fields["turn"],
+            model=getattr(self, "model_spec", None),
+            local=True if getattr(self, "model_local", False) else None,
+            tokens_in=fields["input_tokens"],
+            tokens_out=fields["output_tokens"],
+            tokens_cached=fields.get("cache_read_tokens"),
+            tokens_stored=fields.get("cache_write_tokens"),
+        )
+        if (cost := getattr(self, "cost", None)) is not None:
+            cost.add(row)
+        if (outcomes := getattr(self.executor.s, "outcomes", None)) is not None:
+            outcomes.write(**row)
 
     async def _run(self, task):
         # A scripted planner has one script, for the screen: nothing to ask it.
