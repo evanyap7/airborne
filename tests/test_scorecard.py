@@ -34,6 +34,16 @@ def test_five_tasks_change_course_with_words_heard_as_a_correction(card):
     assert {classify(w, approval_open=True).kind for w in then} == {"correct"}
 
 
+def test_a_task_that_changes_course_is_planned_not_an_instant_command(card):
+    # An instant command plans nothing, so a correction to it only queues
+    # (Session.steer): the request must reach the planner to be steered.
+    from freefall import instant
+
+    for t in json.loads(card.TASKS.read_text()):
+        if "then" in t:
+            assert instant.match(t["ask"], last_scroll=None, now=0.0, platform="macos", app="Safari") is None, t["id"]
+
+
 def test_the_follow_up_is_said_once_the_first_step_has_run(card, tmp_path):
     log = tmp_path / "outcomes.jsonl"
     ops = []

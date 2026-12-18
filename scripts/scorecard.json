@@ -21,7 +21,7 @@
   {"id": "after-sleep", "wait": 0, "ask": "Open the Notes app", "setup": "Put the display to sleep for a minute, wake it, then press Return here at once.", "done": "Notes is in front, with no second try."},
   {"id": "change-site", "ask": "Go to example.com", "then": "actually, go to wikipedia.org instead", "setup": "A browser is open on any page.", "done": "Wikipedia is showing."},
   {"id": "change-search", "ask": "Search for paper kites", "then": "no, search for paper planes", "setup": "A browser is open on any page.", "done": "Search results for paper planes are showing."},
-  {"id": "change-result", "ask": "Open the first result", "then": "no, the other one, open the second result", "setup": "Search results are showing.", "done": "The second result that is not an ad is open."},
+  {"id": "change-result", "ask": "Click the first search result", "then": "no, the other one, open the second result", "setup": "Search results are showing.", "done": "The second result that is not an ad is open."},
   {"id": "change-style", "ask": "Make the title of this document italic", "then": "actually, make it bold instead", "setup": "A document with a title is open in TextEdit or Pages.", "done": "The title is bold and not italic."},
   {"id": "change-draft", "ask": "Type 'see you at noon' in this chat but do not send it", "then": "change it to one o'clock", "setup": "A chat with yourself is open.", "done": "The box says see you at one o'clock instead of noon, and nothing was sent."}
 ]
