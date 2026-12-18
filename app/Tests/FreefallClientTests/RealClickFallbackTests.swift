@@ -139,6 +139,44 @@ import Testing
         #expect(!sent(poster).isEmpty && sent(poster).allSatisfy { $0.hasSuffix("pid \(Self.app)") })
     }
 
+    /// A text field Accessibility can write into, counting the writes.
+    func field(_ writes: Front) -> Executor.AXTextField {
+        var value = ""
+        return Executor.AXTextField(
+            readValue: { value },
+            isSettable: { $0 == kAXSelectedTextAttribute },
+            set: { _, text in
+                value += text
+                writes.pid = (writes.pid ?? 0) + 1
+                return true
+            })
+    }
+
+    @Test func textForTheAppInFrontIsTypedAsKeys() {
+        // Text written through Accessibility shows in the field, but the app
+        // may not count it as typed: Chrome's address bar then goes nowhere on Return.
+        let (ex, poster, _) = executor(front: Self.app)
+        let writes = Front(nil)
+        ex.fieldFor = { _ in self.field(writes) }
+        _ = click(ex)
+        poster.log = []
+        let out = ex.execute(.type(text: "example.com"), mapping: Self.map)
+        #expect(out.ok && out.via == "pid-events")
+        #expect(writes.pid == nil)
+        #expect(!sent(poster).isEmpty && sent(poster).allSatisfy { $0 == "unicode pid \(Self.app)" })
+    }
+
+    @Test func textForAnAppBehindIsStillWrittenThroughAccessibility() {
+        let (ex, poster, _) = executor(front: Self.other)
+        let writes = Front(nil)
+        ex.fieldFor = { _ in self.field(writes) }
+        _ = click(ex)
+        poster.log = []
+        let out = ex.execute(.type(text: "example.com"), mapping: Self.map)
+        #expect(out.ok && out.via == "ax-insert")
+        #expect(writes.pid == 1 && sent(poster).isEmpty)
+    }
+
     @Test func heldKeysStayWithTheAppTheyWentDownIn() {
         let (ex, poster, now) = executor(front: Self.app)
         _ = click(ex)

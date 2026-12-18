@@ -459,7 +459,11 @@ public final class Executor {
                 if let out = axClick(hit, planned: planned, cursor: p) { return out }
             }
         case .type(let text):
-            if let out = axType(text, app: app, planned: planned) { return out }
+            // Text written through Accessibility shows in the field, but the
+            // app may not count it as typed: Chrome's address bar then goes
+            // nowhere on Return. The app in front gets keys, as from a person
+            // (to its process only); an app behind is written into.
+            if frontmostPID() != pid, let out = axType(text, app: app, planned: planned) { return out }
         case .press(let keys) where Self.isSelectAll(keys, held: planHeld):
             if let node = app.focused, node.pid == pid, node.isText, !node.isSecure {
                 guard let process = ProcessIdentity.of(pid) else { return fail("stale_target") }
@@ -671,9 +675,15 @@ public final class Executor {
 
     /// Insert text into the focused text element of the app.
     func axType(_ text: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
-        let candidates = [app.focused, lastFocused].compactMap { $0 }.filter { $0.isText && $0.pid == app.pid }
-        guard let node = candidates.first else { return nil }
-        return axType(text, field: AXTextField(node), planned: planned)
+        guard let field = fieldFor(app) else { return nil }
+        return axType(text, field: field, planned: planned)
+    }
+
+    /// The text field a background `type` writes into through Accessibility:
+    /// the app's focused one, else the one the last click focused.
+    /// Replaceable in tests.
+    lazy var fieldFor: (AXNode) -> AXTextField? = { [unowned self] app in
+        [app.focused, self.lastFocused].compactMap { $0 }.first { $0.isText && $0.pid == app.pid }.map { AXTextField($0) }
     }
 
     func axType(_ text: String, field: AXTextField, planned: [OSEvent]) -> ExecOutcome? {
