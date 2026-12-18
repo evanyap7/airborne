@@ -390,6 +390,19 @@ Tools:
 
 Run `freefall serve` with the app connected and the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
 
+### Hand coding work to Claude Code
+
+The other way round: say "ask Claude Code to fix the failing test in my airborne project" and Airborne starts a headless coding agent in that folder, then says in one sentence how it went. The full answer is kept with the task in History.
+
+It is off until you turn it on in Settings > Coding agent, where you list the project folders it may work in and the command it runs (by default `claude -p --output-format json --permission-mode acceptEdits`; for Codex, `codex exec --sandbox workspace-write`).
+
+- Only requests that start with "ask Claude Code to", "have Claude Code", "tell the coding agent to" or "ask Codex to" are handed over. Anything else stays a normal request.
+- The project you name is matched against your list. No match, no run: Airborne says why.
+- It asks first when approvals are on, runs for at most 10 minutes, and a stop word, Esc twice or Stop ends the agent and everything it started.
+- The command runs without a shell, and your request is one argument after `--`. A command that skips the agent's permission checks, or runs a shell, is refused.
+- The agent gets none of the API keys saved in Airborne, so it runs on your own sign-in. Your request and code go to the agent's company.
+- Only requests you type or say count: never one from an MCP client, the Live model or a History replay. Dry-run and Guide never start it.
+
 ## Use any model
 
 | Provider string | Uses |
@@ -530,6 +543,8 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 | Anthropic, if your model is Claude on an Anthropic key and no OpenAI key is saved | The screen before the task and the screen now, the task and the steps taken, so Claude Haiku 5.5 can check the task is really done before Airborne says so (`done_check = "off"` in the config file turns it off) | Once when a task ends |
 
 A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
+
+A coding agent you hand work to (Settings > Coding agent, off by default) runs on your own sign-in and sends your request and the code it reads to its own company. Airborne sends it nothing else.
 
 ## Safety
 

@@ -308,3 +308,13 @@ def test_jsonl_output_uses_the_last_result_or_agent_message():
 def test_the_history_copy_of_the_output_is_capped():
     r = handoff.summarize("x" * (handoff.HISTORY_CHARS * 3), "", 0)
     assert len(r.output) <= handoff.HISTORY_CHARS + 40
+
+
+def test_the_json_the_mac_app_sends_reads_as_on():
+    # app/Sources/FreefallCore/CodingAgent.swift serveArguments: sorted keys, no timeout.
+    sent = (
+        '{"command":["claude","-p","--output-format","json","--permission-mode","acceptEdits"],'
+        '"enabled":true,"folders":[{"name":"airborne","path":"/Users/me/projects/airborne"}]}'
+    )
+    s = handoff.settings_from_arg(sent)
+    assert s == Settings(folders=(Folder("airborne", "/Users/me/projects/airborne"),), command=handoff.DEFAULT_COMMAND)
