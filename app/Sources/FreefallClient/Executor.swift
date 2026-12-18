@@ -48,7 +48,8 @@ public struct ExecOutcome: Sendable {
 ///
 /// * dry-run: plans OS events, posts nothing.
 /// * background: AX first (press, focus, insert text, confirm), else
-///   `CGEventPostToPid` to the target app; the real pointer never moves.
+///   `CGEventPostToPid` to the target app; the real pointer moves only for a
+///   click or scroll in the app in front that neither could do, then goes back.
 /// * drive: real `CGEventPost` to the HID stream (moves the pointer).
 ///
 /// Tracks held keys and buttons and releases them on stop, NACK or crash.
@@ -69,6 +70,9 @@ public final class Executor {
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
     public private(set) var lastPID: pid_t?
+    /// Background: the held button went down as a real (HID) event, so it is
+    /// let go as one.
+    private var realButtonDown = false
     /// Background mode tries AX before events. Off = always CGEventPostToPid.
     public var preferAX = true
     /// OS events actually posted (not planned), for proofs and tests.
@@ -86,12 +90,20 @@ public final class Executor {
     /// target is not running. Replaceable in tests.
     public lazy var windowStack: () -> [StackedWindow]? = { [unowned self] in
         guard let name = self.targetApp, let pid = Apps.find(name)?.processIdentifier else { return nil }
+        return self.stackFor(pid)
+    }
+    /// The same list for any app: every on-screen window that can take a
+    /// click now, front to back, marked when `pid` owns it. Replaceable in tests.
+    public lazy var stackFor: (pid_t) -> [StackedWindow]? = { [unowned self] pid in
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
         let own = OwnWindows.snapshot()
         return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
     }
+    /// The app whose window is on top at a point, never Freefall itself.
+    /// Replaceable in tests.
+    public lazy var appAt: (CGPoint) -> pid_t? = { [unowned self] p in Apps.pidAt(p, excluding: [self.ownPID]) }
 
     /// The windows a HID click can land on, front to back, from
     /// CGWindowListCopyWindowInfo rows (already front to back, all layers):
@@ -232,7 +244,7 @@ public final class Executor {
         if let name = targetApp {
             return Apps.find(name)?.processIdentifier
         }
-        if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
+        if let p = point, let pid = appAt(p) { return pid }
         if let last = lastPID { return last }
         if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
         return nil
@@ -386,9 +398,11 @@ public final class Executor {
                     if let key = e.key, !held.keys.contains(key) { held.keys.append(key) }
                 case .keyUp: held.keys.removeAll { $0 == e.key }
                 case .mouseDown:
+                    realButtonDown = mode == .background && target == .system
                     held.button = e.button
                     pressedAt = at ?? lastPoint  // `hold mouse` goes down where the last move left the pointer
                 case .mouseUp:
+                    realButtonDown = false
                     held.button = nil
                     pressedAt = nil
                 default: break
@@ -454,17 +468,39 @@ public final class Executor {
         }
 
         // Fallback: events to the process; the real pointer stays put.
+        // Except a click or a scroll in the app in front, at a spot its own
+        // window shows: those go out as real ones and the pointer goes back.
+        let real = realMouse(planned, pid: pid)
+        let was = pointerLocation()
         let t = clock.now()
         do {
-            try postAll(planned, to: .process(pid))
+            try postAll(planned, to: real ? .system : .process(pid), keysTo: .process(pid))
         } catch let refused as RefusedKeys {
             return fail(refused.message)
         } catch {
+            if real { try? poster.post(OSEvent(.mouseMove, x: was.x, y: was.y), to: .system) }
             return fail("\(error)")
         }
+        if real, held.button == nil { try? poster.post(OSEvent(.mouseMove, x: was.x, y: was.y), to: .system) }
         var observed: [String: String] = ["pid": String(pid)]
         if let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
-        return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
+        let via = planned.isEmpty ? "noop" : real ? "hid-events" : "pid-events"
+        return ExecOutcome(ok: true, via: via, postedAt: t, observed: observed, planned: planned, cursor: cursor)
+    }
+
+    /// Background: do this plan's mouse events go out as real ones? Chromium
+    /// (and others) take the pointer moves posted to their process and drop
+    /// the button and the wheel, so the link lights up and nothing happens.
+    /// Yes only when every press and scroll names its place, no button is
+    /// already held, the app is the one in front, and its own window is on
+    /// top at each place: a real click lands on whatever is on top, never on
+    /// another app. Keys are not part of this; they stay with the process.
+    func realMouse(_ planned: [OSEvent], pid: pid_t) -> Bool {
+        let placed = planned.filter { $0.kind == .mouseDown || $0.kind == .scroll }
+        guard !placed.isEmpty, placed.allSatisfy({ $0.x != nil && $0.y != nil }), held.button == nil,
+              frontmostPID() == pid, let stack = stackFor(pid)
+        else { return false }
+        return CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) == nil
     }
 
     /// Press a button-like element, or focus a text element.
@@ -1048,7 +1084,14 @@ public final class Executor {
             let keys: PostTarget = keyPID.map { .process($0) } ?? .system
             for e in evs { try? poster.post(e, to: Self.isKey(e) ? keys : .system) }
         case .background:
-            if let pid = lastPID { for e in evs { try? poster.post(e, to: .process(pid)) } }
+            for e in evs {
+                if realButtonDown, !Self.isKey(e) {
+                    try? poster.post(e, to: .system)
+                } else if let pid = lastPID {
+                    try? poster.post(e, to: .process(pid))
+                }
+            }
+            realButtonDown = false
         }
         return names
     }
