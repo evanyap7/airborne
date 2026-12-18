@@ -74,6 +74,26 @@ public enum ElementContext {
         pressable && !(help.isEmpty && ancestor.isEmpty)
     }
 
+    /// Browser address bars, by exact identifier (Safari, Firefox) or exact
+    /// name (the Chromium browsers' name, Firefox's placeholder), lowercase.
+    /// The same lists as the brain's gate (`search_or_address_field`).
+    public static let addressBarIDs: Set<String> = ["web_browser_address_and_search_field", "urlbar-input"]
+    public static let addressBarNames: Set<String> = ["address and search bar", "search or enter address"]
+
+    /// A field a click selects the whole of, so what is typed next replaces
+    /// it: a search field or a browser's address bar, as when a person clicks
+    /// into one. Focus through Accessibility left the caret at the start, and
+    /// a search landed in front of the old address. A field merely named like
+    /// one ("Email address", "Search notes") is a form field: the caret stays
+    /// where the click puts it. Never a password field.
+    public static func clickSelectsAll(role: String, subrole: String, identifier: String, names: [String]) -> Bool {
+        if isSecure(role: role, subrole: subrole) { return false }
+        if role == "AXSearchField" || (role == "AXTextField" && subrole == "AXSearchField") { return true }
+        guard role == "AXTextField" || role == "AXComboBox" else { return false }
+        if addressBarIDs.contains(identifier.trimmingCharacters(in: .whitespaces).lowercased()) { return true }
+        return names.contains { addressBarNames.contains($0.trimmingCharacters(in: .whitespaces).lowercased()) }
+    }
+
     /// A password field: never read, and nothing under it either.
     public static func isSecure(role: String, subrole: String) -> Bool {
         role == "AXSecureTextField" || subrole == "AXSecureTextField"

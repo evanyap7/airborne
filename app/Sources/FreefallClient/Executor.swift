@@ -532,8 +532,7 @@ public final class Executor {
             guard let n = node else { break }
             if n.isText {
                 let t = clock.now()
-                guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
-                lastFocused = n
+                guard focusText(n) else { return nil }
                 var obs = n.summary
                 obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
                 return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
@@ -546,6 +545,29 @@ public final class Executor {
             node = n.parent
         }
         return nil
+    }
+
+    /// Focus a text element through Accessibility, as a click would. A click
+    /// into an address bar or a search field also selects what it holds
+    /// (`ElementContext.clickSelectsAll`), so the text typed next replaces
+    /// it instead of landing in front of it.
+    func focusText(_ n: AXNode) -> Bool {
+        guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
+        lastFocused = n
+        if ElementContext.clickSelectsAll(role: n.role, subrole: n.subrole, identifier: n.identifier,
+                                          names: [n.title, n.label, n.string("AXPlaceholderValue") ?? ""]) {
+            _ = Self.selectWhole(AXTextField(n))
+        }
+        return true
+    }
+
+    /// Select the whole text of a field and check it took. False for a
+    /// password field (never read), an empty field, or a selection the app
+    /// ignored; the field is then left as focus left it.
+    static func selectWhole(_ field: AXTextField) -> Bool {
+        guard !field.isSecure, let value = field.readValue(), !value.isEmpty else { return false }
+        let range = NSRange(location: 0, length: value.utf16.count)
+        return field.setRange(range) && field.readRange() == range
     }
 
     /// Testable seam for `axType`: wraps the AX attributes of one focused text field.
@@ -1015,6 +1037,7 @@ public final class Executor {
         let t = clock.now()
 
         func focus() -> Bool {
+            if node.isText { return focusText(node) }
             guard node.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
             lastFocused = node
             return true
