@@ -4,6 +4,8 @@ import asyncio
 import json
 import stat
 
+import pytest
+
 from brain_host import as_brain_host
 from freefall.config import Config
 from freefall.telemetry import OutcomeLog
@@ -109,3 +111,107 @@ def test_a_turn_records_what_the_cache_served_and_stored(tmp_path):
     SessionBrain._log(brain, "turn_done", turn=3, text="click 1 1", **counts)
     (row,) = rows(tmp_path / "o.jsonl")
     assert (row["tokens_in"], row["tokens_cached"], row["tokens_stored"]) == (40, 900, 60)
+
+
+# ------------------------------------------------- why a task ended in error
+#
+# The scorecard's switch-app request ended with why "error" and nothing else:
+# the planner's second turn came back empty, and the log kept only the code.
+# The reason is now kept in the log's own words, never the provider's text,
+# which may quote anything.
+
+
+def test_an_empty_reply_says_so_and_how_the_model_stopped(monkeypatch, tmp_path):
+    from freefall.providers.fake import FakeProvider
+
+    class Planner(FakeProvider):
+        async def stream(self, messages, *a, **kw):
+            self.timing.stop_reason = None
+            if len(self.calls) == 0:
+                self.calls.append(messages)
+                yield 'open "Google Chrome"\n'
+            else:
+                self.calls.append(messages)
+                self.timing.stop_reason = "end_turn"
+
+    as_brain_host(monkeypatch, "macos")
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    path = tmp_path / "outcomes.jsonl"
+
+    async def main():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.outcomes = OutcomeLog(path, s.id)
+            await send(ws, "input.text.append", text="switch to my browser")
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", state="stopped")
+            await until(ws, "computer.label.updated", label="Listening")
+
+    asyncio.run(main())
+    (end,) = [r for r in rows(path) if "error" in r and "ran" not in r]
+    assert end["error"] == "error"
+    assert end["why"] == "the planner returned no text (the model stopped with end_turn)"
+
+
+
+@pytest.mark.parametrize(
+    "message, why",
+    [
+        ("Model call failed (anthropic:claude-haiku-5-5): the planner returned no text", "the planner returned no text"),
+        (
+            "Model call failed (x): the planner returned no text (the model stopped with max_tokens)",
+            "the planner returned no text (the model stopped with max_tokens)",
+        ),
+        ("Model call failed (x): Claude declined this request (cyber)", "the model declined the request"),
+        ("Model call failed (x): HTTP 529 from api.anthropic.com: Overloaded", "the model call failed (HTTP 529)"),
+        ("Model call failed (x): ReadTimeout: timed out", "the model call timed out"),
+        ("Model call failed (x): my secret plan leaked into an error", "the model call failed"),
+        ("Task failed: the app stopped sending the screen: display asleep", "the app stopped sending the screen"),
+        ("Task failed: no new picture of the screen came, so nothing was done.", "no new picture of the screen came"),
+        ("Task failed: KeyError('my secret plan')", "the task failed"),
+    ],
+)
+def test_an_error_is_kept_in_the_logs_own_words(tmp_path, message, why):
+    log = OutcomeLog(tmp_path / "o.jsonl", "s")
+    log.stopped("error", message)
+    assert rows(tmp_path / "o.jsonl")[0]["why"] == why
+
+
+def test_a_turn_planned_again_after_an_empty_reply_is_recorded(monkeypatch, tmp_path):
+    # Inside a kept conversation an empty reply is asked for once more
+    # (test_one_conversation.py). The log says it happened, and why.
+    from freefall.providers.fake import FakeProvider
+
+    turns = [['open "Google Chrome"'], [], ['done "Chrome is in front"']]
+
+    class Talker(FakeProvider):
+        keeps_conversation = True
+
+        async def stream(self, messages, *a, **kw):
+            self.calls.append(messages)
+            for line in turns[min(len(self.calls), len(turns)) - 1]:
+                yield line + "\n"
+
+    as_brain_host(monkeypatch, "macos")
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Talker())
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    path = tmp_path / "outcomes.jsonl"
+
+    async def main():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.outcomes = OutcomeLog(path, s.id)
+            await send(ws, "input.text.append", text="switch to my browser")
+            async with asyncio.timeout(10):
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event["type"] == "computer.commands":
+                        for c in event["data"]["cmds"]:
+                            await ack(ws, c)
+                    elif event["type"] == "task.updated" and event["data"].get("state") in ("done", "stopped"):
+                        return
+
+    asyncio.run(main())
+    assert [(r["retry"], r["why"]) for r in rows(path) if "retry" in r] == [(2, "the planner returned no text")]
+    assert not any("error" in r and "ran" not in r for r in rows(path))

@@ -52,6 +52,29 @@ class Telemetry:
 QUOTED = re.compile(r'"(?:\\.|[^"\\])*(?:"|$)|“[^”]*(?:”|$)')
 
 
+# Why a task ended in error, in the log's own words. The message itself may
+# quote a provider's reply or an exception, which can hold anything, so only
+# these fixed reasons are kept; the stop reason is a provider's own word.
+_ERROR_REASONS = (
+    (re.compile(r"the planner returned no text(?: \(the model stopped with ([a-z_]{1,40})\))?"), None),
+    (re.compile(r"Claude declined this request|the model (?:declined|refused)"), "the model declined the request"),
+    (re.compile(r"the app stopped sending the screen"), "the app stopped sending the screen"),
+    (re.compile(r"no new picture of the screen came"), "no new picture of the screen came"),
+    (re.compile(r"\btime(?:d)? ?out\b|Timeout", re.I), "the model call timed out"),
+    (re.compile(r"\bHTTP ([1-5]\d\d)\b"), "the model call failed (HTTP {})"),
+)
+
+
+def error_reason(message: str) -> str:
+    """Why a task ended with code "error", as a fixed phrase."""
+    for rx, phrase in _ERROR_REASONS:
+        if m := rx.search(message):
+            if phrase is None:
+                return "the planner returned no text" + (f" (the model stopped with {m[1]})" if m[1] else "")
+            return phrase.format(*m.groups())
+    return "the model call failed" if message.startswith("Model call failed") else "the task failed"
+
+
 class OutcomeLog:
     """What each step did and why a task ended, one JSON line each, so "it did
     nothing" can be looked up later. Unlike `Telemetry` it holds no request,
@@ -81,8 +104,10 @@ class OutcomeLog:
         self.write(ran=verb, ok=not error, error=code or None, ms=round(seconds * 1000))
 
     def stopped(self, code: str, message: str) -> None:
-        """Only the stop's own sentence is kept, without what it quotes."""
-        self.write(error=code, why=QUOTED.sub('"..."', message) if code == "stopped" else None)
+        """Only the stop's own sentence is kept, without what it quotes. An
+        error keeps a fixed reason (`error_reason`)."""
+        why = QUOTED.sub('"..."', message) if code == "stopped" else error_reason(message) if code == "error" else None
+        self.write(error=code, why=why)
 
 
 class RunRecordError(ValueError):

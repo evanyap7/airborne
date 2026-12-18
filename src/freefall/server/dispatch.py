@@ -24,6 +24,7 @@ from ..providers.base import Message
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside, makes_new
 from ..tasks.routines import Recording
+from ..telemetry import error_reason
 
 
 def target(cmd, frame):
@@ -563,6 +564,10 @@ class SessionBrain(Brain):
                 tokens_cached=fields.get("cache_read_tokens"),
                 tokens_stored=fields.get("cache_write_tokens"),
             )
+        elif type_ == "turn_retry" and outcomes is not None:
+            # A turn planned once more after an empty reply or a model blip:
+            # the reason in the log's own words, never the provider's text.
+            outcomes.write(retry=fields["turn"], why=error_reason("Model call failed: " + str(fields.get("error", ""))))
 
     async def _run(self, task):
         # A scripted planner has one script, for the screen: nothing to ask it.
