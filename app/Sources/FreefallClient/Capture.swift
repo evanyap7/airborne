@@ -57,6 +57,9 @@ public struct CaptureOptions: Sendable {
     /// targets for the model to point at. The window mask still applies.
     public var cropToTarget = true
     public var displayID: CGDirectDisplayID = CGMainDisplayID()
+    /// Apps never in a frame (Settings > Privacy > Never touch): the whole
+    /// screen leaves their windows out, Private mode refuses to share one.
+    public var neverTouch = NeverTouch()
     public init() {}
 }
 
@@ -109,8 +112,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return content.applications.first { $0.processID == pid }
     }
 
+    /// Private mode asked to share an app on the never-touch list: why it is
+    /// refused, else nil. The whole screen leaves such an app out instead.
+    static func neverTouchTarget(_ options: CaptureOptions, bundleID: String?, name: String?) -> String? {
+        guard options.mode == .app, options.neverTouch.contains(bundleID) else { return nil }
+        return NeverTouch.note(app: name) + ", so Private mode does not share it"
+    }
+
     public func start() async throws {
         wireMaskLog()
+        // Before the content is read: an app on the list that starts after
+        // this is left out by a new filter (neverTouchStale).
+        let seen = options.neverTouch.isEmpty ? [] : listedPIDs()
         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         // A just-launched app can take a moment to appear in the shareable
         // content. Wait for it; never fall back to the whole display, or the
@@ -128,6 +141,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         if stopped { throw Self.stoppedError }  // stop() during the startup wait
+        if let r = running, let why = Self.neverTouchTarget(options, bundleID: r.bundleIdentifier, name: r.localizedName) {
+            throw NSError(domain: "Freefall", code: 4, userInfo: [NSLocalizedDescriptionKey: why])
+        }
         let plan = CaptureSource.choose(mode: options.mode, targetApp: options.targetApp, appCapturable: targetApp != nil)
         if plan == .refuse {
             let why = options.targetApp.map { "target app '\($0)' has no capturable window; not capturing anything else" }
@@ -165,7 +181,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         case .display:
             // Whole display: only in screen mode, never in Private mode.
             guard options.mode == .screen else { throw Self.stoppedError }
-            filter = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me)
+            let screen = Self.displayFilter(scDisplay, content: content, includeOwn: options.includeOwnWindows, me: me,
+                                            neverTouch: options.neverTouch)
+            filter = screen.filter
+            queue.sync { neverTouchSeen = seen.union(screen.hidden) }
             followDrawLayer()
         case .refuse:
             throw Self.stoppedError  // handled above; never capture on refuse
@@ -261,6 +280,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         var full: DisplayGeometry
         var area: DisplayGeometry
         var filter: SCContentFilter?
+        /// Whole screen: the never-touch processes the new filter accounted for.
+        var seen: Set<pid_t>? = nil
     }
 
     /// The bound app's on-screen normal windows (Quartz points). Replaceable in tests.
@@ -301,18 +322,22 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     lazy var retargetScreen: (UInt32, @escaping (DisplayMove?) -> Void) -> Void = { [weak self] dest, done in
         guard let self, let s = self.stream else { return done(nil) }
         let includeOwn = self.options.includeOwnWindows
+        let neverTouch = self.options.neverTouch
+        // Before the content is read, as in start().
+        let seen = neverTouch.isEmpty ? [] : self.listedPIDs()
         Task {
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
                   let d = content.displays.first(where: { $0.displayID == dest }) else { return done(nil) }
             let full = Displays.geometry(for: dest)
-            let filter = ScreenCapturer.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid())
+            let screen = ScreenCapturer.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid(),
+                                                      neverTouch: neverTouch)
             do {
-                try await s.updateContentFilter(filter)
+                try await s.updateContentFilter(screen.filter)
                 try await s.updateConfiguration(self.configuration(for: full, full: full))
             } catch {
                 return done(nil)
             }
-            done(DisplayMove(full: full, area: full, filter: filter))
+            done(DisplayMove(full: full, area: full, filter: screen.filter, seen: seen.union(screen.hidden)))
         }
     }
 
@@ -349,8 +374,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// Runs on the capture queue.
-    func moveScreen(to dest: UInt32) {
-        if movingTo != dest { onLog?("capture display \(fullDisplay.id) -> \(dest): the front window is there") }
+    func moveScreen(to dest: UInt32, why: String = "the front window is there") {
+        if movingTo != dest { onLog?("capture display \(fullDisplay.id) -> \(dest): \(why)") }
         movingTo = dest
         lastRegionCheck = clock.now()
         regionPending = true
@@ -376,6 +401,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.fullDisplay = move.full
                 self.display = move.area
                 if let filter = move.filter { self.snapshotFilter = filter }
+                if let seen = move.seen { self.neverTouchSeen = seen }
                 self.filterGeneration &+= 1
                 self.regionSince = applied
                 self.gate.reset()
@@ -466,18 +492,48 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// The whole display, with Freefall's own windows left out except the
-    /// drawing layer while the model may see its drawings (OwnWindowFilter).
-    static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t) -> SCContentFilter {
+    /// drawing layer while the model may see its drawings (OwnWindowFilter),
+    /// and every app on the never-touch list left out entirely
+    /// (ScreenFilterPlan). `hidden`: the never-touch processes it leaves out.
+    static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t,
+                              neverTouch: NeverTouch) -> (filter: SCContentFilter, hidden: Set<pid_t>) {
         let layer = OwnWindows.drawLayer()
         let choice = OwnWindowFilter.choose(includeOwn: includeOwn, drawVisible: layer.visible, drawWindows: layer.ids)
-        switch choice {
-        case .excludeApp(let except):
-            let own = content.applications.filter { $0.processID == me }
+        let plan = ScreenFilterPlan.choose(
+            own: choice, me: me,
+            apps: content.applications.map { .init(pid: $0.processID, bundleID: $0.bundleIdentifier) },
+            windows: content.windows.map { .init(id: $0.windowID, pid: $0.owningApplication?.processID) },
+            neverTouch: neverTouch)
+        switch plan {
+        case .excludeApps(let pids, let except):
+            let apps = content.applications.filter { pids.contains($0.processID) }
             let keep = content.windows.filter { except.contains($0.windowID) }
-            return SCContentFilter(display: d, excludingApplications: own, exceptingWindows: keep)
+            return (SCContentFilter(display: d, excludingApplications: apps, exceptingWindows: keep), plan.hidden(me: me))
         case .excludeWindows(let ids):
-            return SCContentFilter(display: d, excludingWindows: content.windows.filter { ids.contains($0.windowID) })
+            return (SCContentFilter(display: d, excludingWindows: content.windows.filter { ids.contains($0.windowID) }), [])
         }
+    }
+
+    /// The never-touch processes running now (by bundle id). Replaceable in tests.
+    lazy var listedPIDs: () -> Set<pid_t> = { [neverTouch = self.options.neverTouch] in
+        Set(NSWorkspace.shared.runningApplications.filter { neverTouch.contains($0.bundleIdentifier) }.map(\.processIdentifier))
+    }
+    /// The never-touch processes the filter on the stream accounted for:
+    /// those it leaves out, and those running when it was built. Capture queue.
+    var neverTouchSeen: Set<pid_t> = []
+
+    /// Whole screen with a never-touch list: an app on it that started after
+    /// the filter was built is not left out of the frames yet. This frame is
+    /// dropped and the filter is set again on the same display; frames stay
+    /// dropped until the new one is live (a failed one is tried again).
+    /// Private mode shares one app only, so it needs no check. Capture queue.
+    func neverTouchStale() -> Bool {
+        guard !options.neverTouch.isEmpty, options.mode == .screen, bound == nil else { return false }
+        guard !listedPIDs().isSubset(of: neverTouchSeen) else { return false }
+        if !regionPending, movingTo == nil {
+            moveScreen(to: fullDisplay.id, why: "an app on the never-touch list started")
+        }
+        return true
     }
 
     var drawObserver: NSObjectProtocol?
@@ -487,6 +543,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     func followDrawLayer() {
         guard drawObserver == nil else { return }
         let includeOwn = options.includeOwnWindows
+        let neverTouch = options.neverTouch
         drawObserver = NotificationCenter.default.addObserver(forName: DrawOverlayController.windowsChanged, object: nil,
                                                               queue: .main) { [weak self] _ in
             guard let self, let s = self.stream else { return }
@@ -498,7 +555,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                     self.queue.async { c.resume(returning: (self.movingTo == nil ? self.fullDisplay.id : nil, self.filterGeneration)) }
                 }
                 guard let d = content.displays.first(where: { $0.displayID == shown }) else { return }
-                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid())
+                let filter = Self.displayFilter(d, content: content, includeOwn: includeOwn, me: getpid(),
+                                                neverTouch: neverTouch).filter
                 try? await s.updateContentFilter(filter)
                 self.queue.async {
                     if self.filterGeneration == generation {
@@ -671,6 +729,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// a complete frame.
     func process(_ pb: CVPixelBuffer, status: SCFrameStatus?, displayTime: UInt64?, captured: Double?) {
         refreshRegionIfDue()
+        if neverTouchStale() { return }
         // This frame's own geometry: masking and mapping never use another config's.
         guard let area = geometry(of: pb, displayTime: displayTime) else { return }
         // Only complete frames carry new pixels; idle/blank/suspended do not.

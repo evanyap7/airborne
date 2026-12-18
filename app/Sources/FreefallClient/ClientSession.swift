@@ -491,6 +491,8 @@ public final class ClientSession {
             message = "Check Screen Recording permission"
         } else if cause.domain == "Freefall", cause.code == 2 {
             message = source.options.targetApp == nil ? "Choose an app to share" : "Show the shared app's window"
+        } else if cause.domain == "Freefall", cause.code == 4 {
+            message = "The shared app is on your never-touch list"
         } else {
             message = "Screen capture failed. Try reconnecting."
         }
