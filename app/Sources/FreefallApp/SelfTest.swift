@@ -39,6 +39,7 @@ enum SelfTest {
         store.set("Demo", forKey: "provider")  // never the first-model pick: no key lookup, no Codex, no Ollama
         AppState.store = store
         AppState.memoryDirectory = out.appendingPathComponent("memory", isDirectory: true)
+        AppState.routinesDirectory = out.appendingPathComponent("routines", isDirectory: true)
         HistoryStore.enabled = false
 
         let app = NSApplication.shared

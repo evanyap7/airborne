@@ -57,11 +57,21 @@ struct SpendToday: Equatable {
 struct PendingText: Equatable, ExpressibleByStringLiteral {
     var text: String
     var replay = false
-    init(text: String, replay: Bool = false) {
+    /// The Run button of this saved routine (`routine_only`), not typed text.
+    var routine: String?
+    init(text: String, replay: Bool = false, routine: String? = nil) {
         self.text = text
         self.replay = replay
+        self.routine = routine
     }
     init(stringLiteral value: String) { self.init(text: value) }
+}
+
+/// A task that just finished which the brain says can be saved as a routine.
+struct RoutineOffer: Equatable {
+    var taskID: String
+    var title: String
+    var plan: RoutinePlan
 }
 
 /// History bookkeeping: brain events land on the record of their own run.
@@ -152,7 +162,10 @@ final class AppState: ObservableObject {
     static var store = UserDefaults.standard
     /// Where task memory lives; `--self-test` points it at its own folder.
     static var memoryDirectory = MemoryStore.defaultDirectory
-    static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
+    /// Where saved routines live; `--self-test` points it at its own folder.
+    static var routinesDirectory = RoutineStore.defaultDirectory
+    static let shared = AppState(memory: MemoryStore(directory: memoryDirectory),
+                                 routines: RoutineStore(directory: routinesDirectory))
 
     @Published var mode: InputMode {
         didSet {
@@ -361,6 +374,14 @@ final class AppState: ObservableObject {
     private(set) var reconnectAttempt = 0
     private var reconnectWork: DispatchWorkItem?
     let memory: MemoryStore
+    /// Saved routines, in a file in the app's support folder (tests pass their own folder).
+    let routines: RoutineStore
+    /// What the routines file holds, for the popover and Settings.
+    @Published var routineList: [NamedRoutine] = []
+    /// The task that just finished can be saved as a routine (popover).
+    @Published var routineOffer: RoutineOffer?
+    /// The last thing a routine action did or why it could not, in one line.
+    @Published var routineNote: String?
     let loginItem: LaunchAtLogin
     let microphones: AudioInputListing
     var pasteboard: PasteboardWriting = SystemPasteboard()
@@ -479,10 +500,13 @@ final class AppState: ObservableObject {
 
     /// `store`: where settings persist (default: `AppState.store`, read once here).
     init(store: UserDefaults = AppState.store, memory: MemoryStore = MemoryStore(),
+         routines: RoutineStore? = nil,
          loginItem: LaunchAtLogin = LaunchAtLogin(), microphones: AudioInputListing = CoreAudioInputs(),
          mic: any MicrophoneStreaming = MicStreamer()) {
         self.defaults = store
         self.memory = memory
+        self.routines = routines ?? RoutineStore(directory: AppState.routinesDirectory)
+        routineList = self.routines.routines
         self.loginItem = loginItem
         self.microphones = microphones
         self.mic = mic
@@ -1004,7 +1028,9 @@ final class AppState: ObservableObject {
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
+        cfg.routines = true
         if quietSessions || firstLook {
+            cfg.routines = false  // the dry run and the first look neither offer nor read routines
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
         }
         let s = ClientSession(config: cfg, overlay: overlay)
@@ -1044,10 +1070,15 @@ final class AppState: ObservableObject {
                 return
             }
             self.rememberedTaskIDs.removeAll()
-            if !self.firstLook { self.sendMemory() }  // before any queued request, so its plan gets it
+            if !self.firstLook {  // before any queued request, so its plan gets it
+                self.sendMemory()
+                self.supplyRoutines()
+            }
             let queued = self.pendingText
             self.pendingText.removeAll()
-            queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
+            queued.forEach {
+                if let name = $0.routine { self.session?.runRoutine(name) } else { self.session?.sendText($0.text, replay: $0.replay) }
+            }
             if self.reconnectAttempt > 0 {  // back after a drop: say so
                 self.reconnectAttempt = 0
                 self.notify(.reconnected, state: .done)
@@ -1567,6 +1598,7 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        if routineUpdate(t) { return }  // "save that as": the same task again, saved, nothing else changes
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         if let today = SpendToday.from(t) { spendToday = today }
         // Task ids restart with each brain session; this set is cleared on connect.
@@ -1576,6 +1608,116 @@ final class AppState: ObservableObject {
         }
         HistoryStore.save(tasks, session: brainSession)
         demoProgress(t)
+    }
+
+    // MARK: - Routines
+
+    /// The routine side of a task update. A done task the user asked for,
+    /// with a plan the brain can replay, is offered for saving; any task
+    /// that starts ends the offer. True when the update only asked to save
+    /// a routine (the user said "save that as <name>"): it is saved here and
+    /// the update changes nothing else.
+    @discardableResult
+    func routineUpdate(_ t: TaskUpdated) -> Bool {
+        if let name = t.save_as {
+            if let plan = t.routine { _ = saveRoutine(name: name, plan: plan, spoken: true) }
+            return true
+        }
+        if t.state == "done", t.startedByUser, let plan = t.routine, !firstLook, forcedMode == nil {
+            routineOffer = RoutineOffer(taskID: t.task_id, title: t.title, plan: plan)
+            routineNote = nil
+        } else if t.state == "active" || t.state == "queued" {
+            routineOffer = nil
+        }
+        return false
+    }
+
+    /// The popover's Save: the offered task under `name`. False (the offer
+    /// stays, `routineNote` says why) when it could not be saved.
+    @discardableResult
+    func saveOffer(as name: String) -> Bool {
+        guard let offer = routineOffer else { return false }
+        return saveRoutine(name: name, plan: offer.plan, spoken: false)
+    }
+
+    /// Save, then give the brain the new list. `spoken`: the user said it,
+    /// so the companion says it was saved too.
+    func saveRoutine(name: String, plan: RoutinePlan, spoken: Bool) -> Bool {
+        do {
+            try routines.save(name: name, plan: plan)
+        } catch {
+            routineNote = (error as? RoutineError)?.message ?? RoutineError.writeFailed.message
+            if spoken { overlay.model.showError(routineNote ?? "") }
+            return false
+        }
+        let saved = RoutineStore.clean(name) ?? name
+        routineChanged()
+        if routineOffer?.plan == plan { routineOffer = nil }
+        routineNote = "Saved \u{201C}\(saved)\u{201D}. " + RoutineWords.hint(saved)
+        if spoken { overlay.model.set(state: .done, text: CompanionNotice.fit("Saved \(saved)")) }
+        return true
+    }
+
+    /// Settings' Rename: nil when renamed, else why not.
+    func renameRoutine(_ name: String, to newName: String) -> String? {
+        do {
+            try routines.rename(name, to: newName)
+        } catch {
+            return (error as? RoutineError)?.message ?? RoutineError.writeFailed.message
+        }
+        routineChanged()
+        return nil
+    }
+
+    func deleteRoutine(_ name: String) {
+        do {
+            try routines.delete(name)
+        } catch {
+            routineNote = (error as? RoutineError)?.message ?? RoutineError.writeFailed.message
+            return
+        }
+        routineChanged()
+    }
+
+    /// Settings' Run: the brain replays it through the safety gate, in the
+    /// app it was saved in, and asks before anything risky as it would for a
+    /// new request.
+    func runRoutine(_ name: String) {
+        guard let r = routines.named(name) else {
+            routineNote = RoutineError.notFound.message
+            return
+        }
+        let app = r.plan.target
+        guard captureMode == .app, sharedApp == app else {
+            routineNote = "\(r.name) runs in \(app). Choose \(app) in Private mode first."
+            return
+        }
+        guard effectiveMode != .guide else {
+            routineNote = "Guide never acts. Pick another mode to run \(r.name)."
+            return
+        }
+        if let problem = checkReadiness(for: .typed) {
+            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            return
+        }
+        routineNote = nil
+        if let session, status == .connected, disclosureAccepted {
+            session.runRoutine(r.name)
+        } else {
+            pendingText.append(PendingText(text: RoutineWords.run(r.name), routine: r.name))
+            if status != .connecting { connect() }
+        }
+    }
+
+    /// Every saved routine to the brain (only one that takes them).
+    func supplyRoutines() {
+        guard status == .connected else { return }
+        session?.setRoutines(routines.routines)
+    }
+
+    private func routineChanged() {
+        routineList = routines.routines
+        supplyRoutines()
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
