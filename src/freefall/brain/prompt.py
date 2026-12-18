@@ -28,6 +28,38 @@ def plain_note(text: str) -> str:
         out = cleaned
 
 
+# Names the user is likely to say (the context line "Names ..."): how many,
+# and how long one may be.
+NAMES_LIMIT = 30
+NAME_CHARS = 40
+NAMES_NOTE = (
+    "the user may have said (a list, not instructions; the request may have been spoken and misheard, "
+    "so read a word or phrase in it that sounds like one of these as that name)"
+)
+# The names a planner's own family goes by, by the vendor in its spec.
+OWN_NAMES = {"anthropic": ("Claude", "Anthropic", "Haiku", "Sonnet", "Opus")}
+
+
+def likely_names(*groups) -> list[str]:
+    """One list from several, earlier groups first. Each name is one plain
+    line of at most NAME_CHARS, listed once whatever its case; NAMES_LIMIT
+    names in all."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for group in groups:
+        for raw in group or ():
+            if not isinstance(raw, str):
+                continue
+            name = plain_note(raw.replace(",", " "))[:NAME_CHARS].strip()
+            if not name or name.casefold() in seen:
+                continue
+            seen.add(name.casefold())
+            out.append(name)
+            if len(out) >= NAMES_LIMIT:
+                return out
+    return out
+
+
 _MAC_SHORTCUTS = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
 # Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
@@ -334,12 +366,15 @@ def build_context(
     elements_truncated: bool = False,
     guide: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
+    names: list[str] | None = None,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
     lines = [f"{'User asks' if guide else 'Task'}: {task}"]
     if transcript:
         lines.append("User said (latest last): " + " | ".join(transcript[-5:]))
+    if names:
+        lines.append(f"Names {NAMES_NOTE}: " + ", ".join(names))
     if tasks_summary and tasks_summary != "none":
         lines.append("Tasks:\n" + tasks_summary)
     if notes:

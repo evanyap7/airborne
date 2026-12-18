@@ -60,7 +60,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, system_prompt
+from .prompt import OWN_NAMES, build_context, likely_names, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -189,6 +189,10 @@ class BrainConfig:
     # The user's spoken language (ISO 639-1, "" = not set): a hint in the
     # planner prompt. Command words stay English whatever it is.
     language: str = ""
+    # Names the user often says (config `likely_names`): with the app in front
+    # and the planner's own names they go to the planner each turn, so a name
+    # speech recognition wrote down wrong can be read as the name it sounds like.
+    names: tuple[str, ...] = ()
     # Guide mode: the teaching prompt, and every line outside GUIDE_VERBS is
     # refused here before the safety gate or the client sees it. A turn that
     # does not ask to inspect ends the run: the user acts next.
@@ -1779,11 +1783,18 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            names=self._names(),
         )
         context = build_context(**parts)
-        # Private hints (the user's memory) and per-app notes reach the model but never the run log.
+        # Private hints (the user's memory), per-app notes and the user's
+        # names reach the model but never the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{
+                **parts,
+                "hints": [h for h in self.hints if h not in self.private_hints],
+                "app_notes": None,
+                "names": None,
+            }
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -2264,6 +2275,13 @@ class Brain:
         except Exception:
             return None
         return bundles.pop() if len(bundles) == 1 and None not in bundles else None
+
+    def _names(self) -> list[str]:
+        """Names the user is likely to say (prompt.likely_names): their own
+        list, the app in front as the client reports it, and the names the
+        planner's family goes by. Nothing the planner is not sent already."""
+        vendor = str(getattr(self.provider, "name", "") or "").partition(":")[0]
+        return likely_names(self.cfg.names, [self.frontmost_app()], OWN_NAMES.get(vendor, ()))
 
     def notes_app(self) -> str | None:
         """The app whose notes this turn may see (None: no notes)."""
