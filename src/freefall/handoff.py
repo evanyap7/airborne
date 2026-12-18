@@ -202,9 +202,12 @@ def match_folder(task: str, folders) -> Folder:
         raise Refusal(f"Say which project, for example: in my {folders[0].name} project. Listed: {listed}.")
     longest = max(len(_compact(_words(f.name))) for f in found.values())
     best = [f for f in found.values() if len(_compact(_words(f.name))) == longest]
-    if len(best) > 1:
-        names = ", ".join(f.name for f in best)
-        raise Refusal(f"That matches more than one listed project ({names}). Rename one in {WHERE}.")
+    # A shorter name only counts as part of the longest ("web" in "web dev");
+    # two different projects named in one request are never guessed between.
+    top = _compact(_words(best[0].name))
+    if len(best) > 1 or any(_compact(_words(f.name)) not in top for f in found.values()):
+        names = ", ".join(f.name for f in found.values())
+        raise Refusal(f"That matches more than one listed project ({names}). Name just one, or remove one in {WHERE}.")
     return best[0]
 
 

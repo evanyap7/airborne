@@ -121,6 +121,17 @@ def test_the_longest_listed_name_wins_over_a_shorter_one_inside_it():
     assert handoff.match_folder("fix it in my web dev project", folders).path == "/wd"
 
 
+def test_two_different_listed_projects_in_one_request_are_refused():
+    # Neither name is part of the other: the agent would run in only one of
+    # them, picked by name length, so nothing runs.
+    with pytest.raises(Refusal) as err:
+        handoff.match_folder("copy the logo from my jarvis project into my airborne project", FOLDERS)
+    assert "more than one" in str(err.value)
+    # Folder names come from the folder itself (Settings cannot rename them):
+    # the reason never asks for a rename.
+    assert "Rename" not in str(err.value)
+
+
 # ----------------------------------------------------------------- settings
 
 
