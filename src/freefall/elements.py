@@ -105,6 +105,20 @@ class ElementTable:
     def fits(self, width: int, height: int) -> bool:
         return (self.width, self.height) == (width, height)
 
+    def actionable_at(self, x: float, y: float) -> tuple[int, dict] | None:
+        """The enabled button, link or field under a point of the frame: one in
+        an open menu, sheet or dialog before one behind it, then the smallest."""
+        best = None
+        for n, el in self.elements.items():
+            if el.get("role") not in ACTIONABLE or el.get("enabled") is False or el["w"] <= 0 or el["h"] <= 0:
+                continue
+            if not (el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]):
+                continue
+            rank = (not el.get("layer"), el["w"] * el["h"])
+            if best is None or rank < best[0]:
+                best = (rank, n, el)
+        return (best[1], best[2]) if best else None
+
     def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS) -> list[str]:
         """Compact prompt lines: `#2 button "Search" @734,144`.
 

@@ -2161,12 +2161,33 @@ class Brain:
                     )
                 elif cmd.verb in ("click", "double", "el_press"):
                     no_change = True
-                    self.feedback.append(
-                        f"No visible screen change after {cmd.as_written}. "
-                        "Verify the target position or try a different control."
-                    )
+                    self.feedback.append(f"No visible screen change after {cmd.as_written}. {self._another_route(cmd)}")
             self._last_mutating_cmd = None
         return no_change
+
+    def _another_route(self, cmd: Command) -> str:
+        """What to try after `cmd` changed nothing: the same control by the
+        other way of reaching it. A click by position names the listed element
+        under the point; a press by number gives the element's position."""
+        table = self.table
+        if cmd.verb == "el_press":
+            el = cmd.args.get("element") or {}
+            if not el.get("w") or table is None:
+                return "The app took the press and nothing happened. Try a different control."
+            x, y = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+            if self.space == NORM1000:
+                x, y = round(x * 1000 / max(1, table.width)), round(y * 1000 / max(1, table.height))
+            return f"The app took the press and nothing happened. Click it by its position instead: click {x} {y}"
+        if table is None:
+            return "Verify the target position or try a different control."
+        hit = table.actionable_at(cmd.args.get("x", -1), cmd.args.get("y", -1))
+        if hit is None:
+            return (
+                "Verify the target position. If the control is in the element list, use press #N instead of a position."
+            )
+        n, el = hit
+        way = f'type #{n} "text" to write in it' if el.get("role") in TEXT_ROLES else f"press #{n}"
+        return f"The element list has #{n} {element_describe(el)} at that point: use {way} instead of the position."
 
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
