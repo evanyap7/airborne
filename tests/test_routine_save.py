@@ -87,7 +87,11 @@ def test_saying_save_that_as_right_after_a_task_asks_the_app_to_save_it(tmp_path
             tasks = len(client.session.tasks.list())
             events = await say(client, "save that as Monday report")
             updates = [e["data"] for e in events if e["type"] == "task.updated"]
-            assert updates == [dict(done, save_as="Monday report")]
+            # The task sent again keeps its cost, but today's total went out
+            # once, when the task ended (test_task_cost.py).
+            again = {k: v for k, v in done.items() if k != "today"}
+            assert "cost" in again
+            assert updates == [dict(again, save_as="Monday report")]
             # No new task, no planner request, nothing sent to the screen.
             assert len(client.session.tasks.list()) == tasks and len(planner.calls) == 1
             assert client.session.job.done() and len(client.commands) == 3  # the recording's lines and done

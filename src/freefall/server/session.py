@@ -1432,6 +1432,10 @@ class Session:
             data = self.describe(t)
             if data["state"] != "done":
                 return None
+            if (cost := self.settled_costs.get(t.id)) is not None:
+                # Like any task sent again (publish_tasks): its cost, never
+                # `today`, which went out once when the task ended.
+                data["cost"] = cost["cost"]
             await self.emit("task.updated", **data, routine=candidate.payload(), save_as=name)
         return data
 
