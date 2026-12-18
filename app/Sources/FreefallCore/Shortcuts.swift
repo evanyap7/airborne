@@ -65,6 +65,19 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
 
     public var carbonModifiers: UInt32 { modifiers.reduce(0) { $0 | $1.carbon } }
 
+    /// The modifiers as device-independent CGEventFlags bits (the inverse of
+    /// `modifiers(fromFlags:)`), as the takeover tap sees them.
+    public var eventFlags: UInt64 {
+        modifiers.reduce(0) { bits, m in
+            switch m {
+            case .control: return bits | 0x0004_0000
+            case .option: return bits | 0x0008_0000
+            case .shift: return bits | 0x0002_0000
+            case .cmd: return bits | 0x0010_0000
+            }
+        }
+    }
+
     /// From NSEvent.ModifierFlags raw bits (same values as CGEventFlags).
     public static func modifiers(fromFlags raw: UInt64) -> Set<Modifier> {
         var m = Set<Modifier>()

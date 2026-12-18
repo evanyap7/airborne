@@ -928,6 +928,7 @@ final class AppState: ObservableObject {
         cfg.confirmCountdown = Double(approvalWait)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
+        cfg.ownShortcuts = [companion.talk, companion.open].compactMap { $0 }
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         cfg.frontElements = frontElements
         overlay.setVisibleToCapture(letModelSeeFreefall)
@@ -1369,7 +1370,7 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
             listening = true
-            overlay.model.set(state: .listening)
+            overlay.model.talking(true)  // over an approval the pill keeps it: this may be the yes
         } catch {
             endAudioCapture()
             overlay.model.showError("Microphone unavailable")
@@ -1382,7 +1383,7 @@ final class AppState: ObservableObject {
         endAudioCapture()
         listening = false
         session?.endAudio()
-        overlay.model.set(state: .thinking)
+        overlay.model.talking(false)
     }
 
     // MARK: - Companion: microphone, answer, memory

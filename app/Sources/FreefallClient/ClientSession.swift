@@ -54,6 +54,10 @@ public struct SessionConfig {
     /// How much pointer motion counts as a takeover (Settings > Safety).
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
+    /// The app's own shortcuts (push to talk, the command box). Pressing them
+    /// while a task runs never counts as taking over: the user may be about
+    /// to correct the task, or answer its approval.
+    public var ownShortcuts: [Shortcut] = []
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for freefall-client.
     public var speakLive = false
@@ -305,6 +309,8 @@ public final class ClientSession {
             let t = UserInputTap(clock: clock)
             t.tolerance = config.takeoverTolerance
             t.agentBusy = { [weak self] in self?.acceptsTakeover ?? false }
+            t.ownChords = config.ownShortcuts.map(InputArbiter.OwnChord.init)
+            t.keysToSelf = { (NSApp as NSApplication?)?.isActive ?? false }
             t.onDecision = { [weak self] d, _ in
                 DispatchQueue.main.async { self?.userInput(d) }
             }

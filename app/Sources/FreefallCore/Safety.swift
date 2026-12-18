@@ -92,8 +92,28 @@ public struct ObservedInput: Equatable, Sendable {
 ///   `moveWindow` seconds, so a bumped trackpad does not stop a task, and,
 ///   when `minTravel` is above 0, only once that motion covers `minTravel`
 ///   points in a straight line (the pointer tolerance, `PointerTolerance`).
+/// - Talking to Airborne is not taking over, so the user can correct a task
+///   while it runs: the keys of its own shortcuts (`ownChords`: push to talk,
+///   the command box) and keys typed into its own window (`keysToSelf`).
+///   Esc still counts there: one Esc interrupts, twice stops everything.
 public struct InputArbiter: Sendable {
     public enum Decision: Equatable, Sendable { case ignore, interrupt, killAll }
+
+    /// One of Airborne's own shortcuts: its key code and its modifiers as
+    /// device-independent CGEventFlags bits (`Shortcut.eventFlags`).
+    public struct OwnChord: Equatable, Sendable {
+        public var keyCode: UInt16
+        public var flags: UInt64
+        public init(keyCode: UInt16, flags: UInt64) {
+            self.keyCode = keyCode
+            self.flags = flags
+        }
+        public init(_ s: Shortcut) { self.init(keyCode: s.keyCode, flags: s.eventFlags) }
+    }
+
+    public var ownChords: [OwnChord] = []
+    /// Caps lock is on or off whatever the shortcut: it never decides.
+    static let capsLock: UInt64 = 0x0001_0000
 
     public var killSwitch = KillSwitch()
     public var moveThreshold = 3
@@ -123,10 +143,14 @@ public struct InputArbiter: Sendable {
         moves.removeAll()
     }
 
-    public mutating func observe(_ e: ObservedInput, agentBusy: Bool) -> Decision {
+    /// `keysToSelf`: key events go to one of Airborne's own windows (the
+    /// popover or the command box), where the user types to Airborne.
+    public mutating func observe(_ e: ObservedInput, agentBusy: Bool, keysToSelf: Bool = false) -> Decision {
         if e.isOurs { return .ignore }
+        var chordModifiers = false
         if e.kind == .flagsChanged, let f = e.flags {
             let unchanged = f == lastFlags
+            chordModifiers = onlyChordModifiers(lastFlags, f)
             lastFlags = f
             if unchanged { return .ignore }
         }
@@ -137,6 +161,8 @@ public struct InputArbiter: Sendable {
         }
         lastUserInput = e.time
         guard agentBusy else { return .ignore }
+        let isKey = e.kind == .keyDown || e.kind == .keyUp || e.kind == .flagsChanged
+        if isKey, keysToSelf || chordModifiers || isChordKey(e) { return .ignore }
         switch e.kind {
         case .keyDown, .mouseDown, .scroll, .mouseDrag, .flagsChanged:
             return .interrupt
@@ -153,6 +179,22 @@ public struct InputArbiter: Sendable {
     }
 
     public func idleFor(now: Double) -> Double { lastUserInput.map { now - $0 } ?? .infinity }
+
+    /// The modifiers went from `before` to `after` within one own shortcut's
+    /// modifiers: pressing or letting go of ⌃ for ⌃Space.
+    /// Caps lock alone is not one: it changes no shortcut's modifiers.
+    func onlyChordModifiers(_ before: UInt64, _ after: UInt64) -> Bool {
+        let b = before & ~Self.capsLock, a = after & ~Self.capsLock
+        guard a != b else { return false }
+        return ownChords.contains { c in b & ~c.flags == 0 && a & ~c.flags == 0 }
+    }
+
+    /// The key of an own shortcut, pressed or let go with exactly its modifiers held.
+    func isChordKey(_ e: ObservedInput) -> Bool {
+        guard e.kind == .keyDown || e.kind == .keyUp, let code = e.keyCode else { return false }
+        let held = lastFlags & ~Self.capsLock
+        return ownChords.contains { $0.keyCode == code && $0.flags == held }
+    }
 }
 
 /// How much pointer motion counts as "you took control" (Settings > Safety).

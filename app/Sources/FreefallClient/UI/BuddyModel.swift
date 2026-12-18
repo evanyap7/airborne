@@ -130,9 +130,21 @@ public final class BuddyModel: ObservableObject {
 
     // MARK: - Commands from the session
 
+    /// `detail`: a few words from the brain in place of the label: the step
+    /// while Working, "Changing course" while Thinking, "Say yes or no" while
+    /// Waiting (the state, and so the approval, stays as it is).
     public func setLabel(_ label: String, detail: String? = nil) {
         let s = BuddyState(label: label)
-        set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
+        let shown = [.working, .thinking, .waiting].contains(s) ? String((detail ?? label).prefix(28)) : label
+        set(state: s, text: s == .idle ? "" : shown)
+    }
+
+    /// Push to talk began (`true`) or ended. While an approval waits the
+    /// pill keeps it: the user may be saying yes or no, and leaving Waiting
+    /// would answer no.
+    public func talking(_ on: Bool) {
+        guard confirm == nil else { return }
+        set(state: on ? .listening : .thinking)
     }
 
     public func set(state s: BuddyState, text: String? = nil) {

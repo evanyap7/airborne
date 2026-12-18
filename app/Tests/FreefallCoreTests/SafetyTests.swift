@@ -105,6 +105,54 @@ import Testing
         #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 3, flags: command), agentBusy: true) == .interrupt)
     }
 
+    // Push to talk while a task runs is talking to it (a correction, a yes),
+    // not taking over: its own keys never interrupt. Anything else still does.
+    @Test func thePushToTalkShortcutDoesNotTakeOver() {
+        let control: UInt64 = 0x40000, shift: UInt64 = 0x20000, capsLock: UInt64 = 0x10000
+        var a = InputArbiter()
+        a.ownChords = [InputArbiter.OwnChord(Shortcut.defaultTalk)]
+        let d = run(&a, [
+            (ObservedInput(kind: .flagsChanged, time: 1, flags: control), true),   // press ⌃
+            (ObservedInput(kind: .keyDown, keyCode: 49, time: 1.1), true),        // Space
+            (ObservedInput(kind: .keyUp, keyCode: 49, time: 3), true),
+            (ObservedInput(kind: .flagsChanged, time: 3.1, flags: 0), true),      // let go of ⌃
+        ])
+        #expect(d == [.ignore, .ignore, .ignore, .ignore])
+        // With caps lock on, the same.
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 4, flags: capsLock), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 5, flags: capsLock | control), agentBusy: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 49, time: 5.1), agentBusy: true) == .ignore)
+        // Another key with ⌃, Space with other modifiers, or another modifier: a takeover.
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 8, time: 6), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 7, flags: capsLock | control | shift), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 49, time: 7.1), agentBusy: true) == .interrupt)
+        // Esc twice still stops everything.
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 53, time: 8), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 53, time: 8.2), agentBusy: true) == .killAll)
+    }
+
+    @Test func withoutOwnShortcutsTheTalkKeysStillTakeOver() {
+        var a = InputArbiter()
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1, flags: 0x40000), agentBusy: true) == .interrupt)
+    }
+
+    // Typing a correction into Airborne's own box is not taking over the app
+    // it works in; a mouse move or click there still follows the usual rules.
+    @Test func keysTypedToAirborneItselfDoNotTakeOver() {
+        var a = InputArbiter()
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 1), agentBusy: true, keysToSelf: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1.1, flags: 0x20000), agentBusy: true, keysToSelf: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .mouseDown, time: 2), agentBusy: true, keysToSelf: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 3), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 53, time: 4), agentBusy: true, keysToSelf: true) == .interrupt)
+    }
+
+    @Test func shortcutEventFlagsReadBackAsTheSameModifiers() {
+        for s in [Shortcut.defaultTalk, Shortcut.defaultOpen, Shortcut(keyCode: 49, modifiers: [.control, .shift]), Shortcut(keyCode: 40, modifiers: [.option, .cmd])] {
+            #expect(Shortcut.modifiers(fromFlags: s.eventFlags) == s.modifiers)
+        }
+    }
+
     @Test func flagsChangedWithoutKnownStateStillInterrupts() {
         var a = InputArbiter()
         #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1), agentBusy: true) == .interrupt)

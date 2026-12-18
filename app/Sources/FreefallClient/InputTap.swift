@@ -12,6 +12,15 @@ public final class UserInputTap {
     public var onEscape: (() -> Void)?
     /// Whether the session is planning or running a command the user can interrupt.
     public var agentBusy: () -> Bool = { false }
+    /// Whether keys go to one of Airborne's own windows now (the popover,
+    /// the command box): typing a correction there is not a takeover.
+    public var keysToSelf: () -> Bool = { false }
+    /// Airborne's own shortcuts (push to talk, the command box): holding
+    /// them while a task runs is talking to it, not taking over.
+    public var ownChords: [InputArbiter.OwnChord] {
+        get { arbiter.ownChords }
+        set { arbiter.ownChords = newValue }
+    }
     public private(set) var arbiter = InputArbiter()
     public private(set) var error: String?
     let clock: SessionClock
@@ -65,7 +74,8 @@ public final class UserInputTap {
     @discardableResult
     public func handle(_ input: ObservedInput) -> InputArbiter.Decision {
         if input.kind == .keyDown, input.keyCode == 53, !input.isOurs { onEscape?() }
-        let d = arbiter.observe(input, agentBusy: agentBusy())
+        let isKey = input.kind == .keyDown || input.kind == .keyUp || input.kind == .flagsChanged
+        let d = arbiter.observe(input, agentBusy: agentBusy(), keysToSelf: isKey && keysToSelf())
         if d != .ignore { onDecision?(d, input) }
         return d
     }

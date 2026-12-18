@@ -29,6 +29,31 @@ import FreefallCore
         return (m, b)
     }
 
+    // Push to talk over an open approval: the user may be saying yes or no.
+    // Leaving Waiting would answer no, so the pill keeps it.
+    @Test func talkingOverAnApprovalKeepsItOpen() {
+        let (m, b) = model()
+        m.talking(true)
+        #expect(m.confirm != nil && m.state == .waiting && b.answers.isEmpty)
+        m.talking(false)
+        #expect(m.confirm != nil && m.state == .waiting && b.answers.isEmpty)
+        // A detail from the brain shows on the pill and keeps it waiting.
+        m.setLabel("Waiting for you", detail: "Say yes or no")
+        #expect(m.confirm != nil && m.labelText == "Say yes or no" && b.answers.isEmpty)
+    }
+
+    @Test func talkingWithoutAnApprovalShowsListeningThenThinking() {
+        let m = BuddyModel()
+        m.talking(true)
+        #expect(m.state == .listening)
+        m.talking(false)
+        #expect(m.state == .thinking)
+        m.setLabel("Thinking", detail: "Changing course")
+        #expect(m.state == .thinking && m.labelText == "Changing course")
+        m.setLabel("Thinking")
+        #expect(m.labelText == "Thinking")
+    }
+
     @Test func nowIgnoresTheFirstHalfSecond() {
         let (m, b) = model()
         b.t = 100.4
