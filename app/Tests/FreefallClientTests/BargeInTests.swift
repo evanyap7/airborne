@@ -62,6 +62,59 @@ final class FakeSynth: SpeechSynthesizing {
         #expect(fake.stops == 2)
     }
 
+    // MARK: A correction said while a task runs
+
+    /// The user holds the talk keys to correct the running task. A line the
+    /// task says meanwhile shows in the bubble, but the voice never talks
+    /// over the correction; once the keys come up the voice talks again.
+    @MainActor @Test func aLineTheTaskSaysWhileTheUserCorrectsItIsNotSpokenOverThem() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        var now: TimeInterval = 100
+        s.uptime = { now }
+        s.handle(sayEnvelope("Opening Mail."))
+        #expect(fake.spoken == ["Opening Mail."])
+        s.beginTalk()  // "no, use Outlook"
+        #expect(fake.stops == 1)
+        s.handle(sayEnvelope("Writing the draft now."))
+        #expect(fake.spoken == ["Opening Mail."])
+        now += 3
+        s.endAudio()
+        s.handle(sayEnvelope("Switching to Outlook."))
+        #expect(fake.spoken == ["Opening Mail.", "Switching to Outlook."])
+    }
+
+    /// A press whose release never came (the microphone failed to start,
+    /// or the key-up was lost) cannot keep the voice quiet for good.
+    @MainActor @Test func aTalkThatNeverEndedDoesNotMuteTheVoiceForGood() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        var now: TimeInterval = 100
+        s.uptime = { now }
+        s.beginTalk()
+        s.cancelTalk()  // the microphone did not start
+        s.handle(sayEnvelope("Done."))
+        #expect(fake.spoken == ["Done."])
+        s.beginTalk()
+        now += ClientSession.talkHoldMax + 1
+        s.handle(sayEnvelope("Still here."))
+        #expect(fake.spoken == ["Done.", "Still here."])
+    }
+
+    /// The Mac's own transcript of a correction the brain could not
+    /// transcribe goes out like a typed request: a line that began speaking
+    /// after the keys came up goes quiet too.
+    @MainActor @Test func aCorrectionTranscribedOnThisMacStopsTheVoice() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.handle(sayEnvelope("Opening Mail."))
+        s.finishOnDevice("no, use Outlook", after: ErrorEvent(code: "audio", message: "no speech key"))
+        #expect(fake.stops == 1)
+    }
+
     // MARK: Each engine stops for real
 
     @Test func onDeviceVoiceStopsAtOnceAndDropsItsQueue() {

@@ -669,21 +669,45 @@ public final class ClientSession {
             saidOnDeviceNotice = true
             overlay?.model.say(SpeechFallback.notice)
         }
+        stopSpeaking()  // like a typed request: a line that began meanwhile goes quiet
         resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
+    }
+
+    /// When the talk keys went down (system uptime), until they come up. The
+    /// user may be correcting the running task or answering its approval:
+    /// a `say` line the task sends meanwhile shows, but the voice does not
+    /// talk over them. Never longer than `talkHoldMax`, so a press whose end
+    /// was lost cannot keep the voice quiet for good.
+    var talkHeldSince: TimeInterval?
+    static let talkHoldMax: TimeInterval = 120
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    var userTalking: Bool {
+        guard let since = talkHeldSince else { return false }
+        return uptime() - since < Self.talkHoldMax
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
         stopSpeaking()  // the user is talking: the voice goes quiet at once
+        talkHeldSince = uptime()
         talk.begin(keeping: config.onDeviceSpeech != nil)
         wantScreen()  // back by the time the user has finished speaking
+    }
+
+    /// Push to talk ended without a recording (the microphone did not
+    /// start): nothing goes to the brain, and the voice may talk again.
+    public func cancelTalk() {
+        talkHeldSince = nil
+        talk.end()
     }
 
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
+        talkHeldSince = nil
         talk.end()
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
@@ -1240,7 +1264,7 @@ public final class ClientSession {
     /// (SpokenLine: short, no code, paths or web addresses spelled out).
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped, let speaker, let spoken = SpokenLine.of(text) {
+        if live == nil, !stopped, !userTalking, let speaker, let spoken = SpokenLine.of(text) {
             voiceLatency.arrived(spoken)
             speaker.speak(spoken)
             events.spoken(spoken)

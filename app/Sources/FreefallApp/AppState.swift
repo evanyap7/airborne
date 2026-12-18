@@ -1570,6 +1570,7 @@ final class AppState: ObservableObject {
             overlay.model.talking(true)  // over an approval the pill keeps it: this may be the yes
         } catch {
             endAudioCapture()
+            session?.cancelTalk()
             overlay.model.showError("Microphone unavailable")
         }
     }
