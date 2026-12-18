@@ -16,6 +16,11 @@ class Message:
 
     role: Literal["system", "user", "assistant"]
     content: str
+    # An earlier turn of one conversation, for a provider that keeps one: the
+    # pictures a user turn was sent with, and an assistant turn's content
+    # blocks exactly as the provider returned them.
+    images: tuple = ()
+    blocks: tuple | None = None
 
 
 @dataclass

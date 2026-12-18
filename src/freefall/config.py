@@ -127,6 +127,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
+        # The same for Claude: a higher effort bills more tokens on the user's key.
+        "claude_effort",
     }
 )
 
@@ -291,6 +293,11 @@ class Config:
     # installed or downloaded by Freefall, and never set by ./freefall.toml.
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
+
+    # Claude (provider "anthropic:"): the effort level of each planner turn, on
+    # the models that take one: low, medium, high, xhigh or max. Low keeps a
+    # turn fast and cheap; "" = the model's own default.
+    claude_effort: str = "low"
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
