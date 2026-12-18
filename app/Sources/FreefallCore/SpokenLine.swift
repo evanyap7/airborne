@@ -33,6 +33,11 @@ public enum SpokenLine {
             else { return g[0] }
             return String(last) + tail
         }
+        // A relative path to a file (src/app/main.swift): its file name. A
+        // file extension is required, so 1/2/2026, TCP/IP and and/or stay.
+        t = replace(#"(?<![\w/.:~@])(?:[\w.-]+/)+[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,7}\b"#, in: t) { g in
+            String(g[0].split(separator: "/").last ?? "")
+        }
         for raw in t.split(separator: "\n") {
             let line = withoutMarks(String(raw))
             guard line.rangeOfCharacter(from: .alphanumerics) != nil else { continue }

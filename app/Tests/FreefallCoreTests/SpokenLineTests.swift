@@ -45,6 +45,14 @@ struct SpokenLineTests {
         #expect(SpokenLine.of("Half of it, 1/2, and/or more.") == "Half of it, 1/2, and/or more.")
     }
 
+    @Test func relativePathsAreSaidByTheirFileName() {
+        #expect(SpokenLine.of("I changed app/Sources/FreefallCore/SpokenLine.swift for you.")
+                == "I changed SpokenLine.swift for you.")
+        #expect(SpokenLine.of("Open src/freefall/safety/gate.py. It has the rules.") == "Open gate.py.")
+        // Not paths: a date, TCP/IP, and/or.
+        #expect(SpokenLine.of("Due 1/2/2026 over TCP/IP and/or Wi-Fi.") == "Due 1/2/2026 over TCP/IP and/or Wi-Fi.")
+    }
+
     @Test func codeIsNeverReadOut() {
         #expect(SpokenLine.of("Run `npm install` in the terminal.") == "Run npm install in the terminal.")
         #expect(SpokenLine.of("I typed `let x = foo(bar)[0];` into the editor.")
