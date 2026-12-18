@@ -1228,42 +1228,98 @@ class Session:
         if not user and answer(text) is not None:
             raise ValueError("approvals are answered in the app")
         now = self.approval[0] if self.approval is not None else None
-        heard = classify(text, approval_open=user and (now is not None or asked is not None))
-        if heard.kind == "stop":
+        kind, said = self.sort_words(text, approval_open=user and (now is not None or asked is not None))
+        if kind == "stop":
             await self.stop()
             return dict(heard="stop")
-        if heard.kind in ("yes", "no"):
+        if kind in ("yes", "no"):
             if now is not None and now == asked:
-                log(f"approval answered by the user's words: {heard.kind}")
-                self.resolve(now, heard.kind == "yes")
-                return dict(heard=heard.kind)
+                log(f"approval answered by the user's words: {kind}")
+                self.resolve(now, kind == "yes")
+                return dict(heard=kind)
             if now is None:
                 return dict(heard="late")  # its approval closed meanwhile: nothing to answer
             # This approval opened after the user began: never answered by it.
             await self.notice("Say yes or no again")
             return dict(heard="unclear")
-        if heard.kind == "unclear":
+        if kind == "unclear":
             await self.notice("Say yes or no")
             return dict(heard="unclear")
+        if kind == "save":
+            # Only while no task runs (a Live action, an Insert): a task
+            # started since the offer ended it. Nothing to plan or queue.
+            if user and (saved := await self.save_routine(said)) is not None:
+                return dict(heard="save", task_id=saved["task_id"])
+            kind = "correct"
         if self.guard_tripped():
             raise ValueError("capture stopped")
         task = self.current is not None and self.job is not None and not self.job.done() and not self.stopping
         if not task:
             self.idle()  # a Live action, an MCP act, an Insert or a stop: busy, as before
         b = self.planning
-        if heard.kind == "next" or b is None or isinstance(b.provider, NoModel):
-            # A request of its own, or a change to an instant command or a
-            # replayed routine, which plan nothing: it runs after this task.
-            return await self.queue(heard.text, user=user)
+        if kind != "correct" or b is None or isinstance(b.provider, NoModel):
+            # A request of its own (a routine, a coding agent, an instant
+            # command, "and then ..."), or a change to an instant command,
+            # a replayed routine or a coding agent, which plan nothing: it
+            # runs after this task, sorted again as a new request (start).
+            return await self.queue(said, user=user)
         if self.approval is not None:
             # Its line is from the old plan: the approval closes unanswered
             # and the line is dropped with the rest of that plan.
             self.resolve(self.approval[0], None)
-        b.steer(heard.text)
+        b.steer(said)
         if self.telemetry:
             self.telemetry.event("steer", task_id=self.current)
         await self.label("Thinking", detail="Changing course")
         return dict(heard="correct", task_id=self.current)
+
+    def sort_words(self, text, *, approval_open=False):
+        """(kind, text) for words said or typed while a task runs, in one
+        order, the first that fits:
+
+        1. stop     a stop word, even over an open approval
+        2. yes, no  exactly a short answer to the approval open now, or
+           unclear  only answer and filler words (it stays open)
+        3. save     "save that as <name>" while the last task is offered
+                    as a routine
+           routine  "run <name>" or "do my <name>" for a saved routine
+           handoff  "ask Claude Code to ..." (handoff.py)
+           instant  an instant command ("scroll down", "switch to Notes")
+        4. next     "and then ...": a new request for after this task
+           correct  anything else changes the running task
+
+        The phrases in 3 count after "and then" too; their text is then the
+        request without those lead words. They mean what they mean when no
+        task runs, so they are never taken as a correction: each runs after
+        this task (save needs no turn and runs now)."""
+        text = " ".join(str(text).split())
+        heard = classify(text, approval_open=approval_open)
+        if heard.kind in ("stop", "yes", "no", "unclear"):
+            return heard.kind, heard.text
+        if routines.save_name(text) is not None and self.routine_offered():
+            return "save", text
+        request = heard.text if heard.kind == "next" else text
+        if routines.match(self.routines, request) is not None:
+            return "routine", request
+        if handoff.detect(request) is not None:
+            return "handoff", request
+        if self.instant_intent(request) is not None:
+            return "instant", request
+        return heard.kind, heard.text
+
+    def routine_offered(self):
+        """The last task can still be saved as a routine (save_routine)."""
+        if self.routine_offer is None or "routines" not in self.capabilities:
+            return False
+        return self.clock.now() - self.routine_offer[2] <= routines.OFFER_TTL_S
+
+    def instant_intent(self, text):
+        """The instant command `text` is, or None (instant.py). Browser
+        shortcuts need the app input goes to: the target, else the app the
+        client reports in front (None when it does not say)."""
+        front = self.state.get("frontmost_app")
+        app = self.target_app or (front if isinstance(front, str) else None)
+        return instant.match(text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app)
 
     async def queue(self, text, *, user=True):
         """A request that runs after the task that runs now (`steer`)."""
@@ -1305,8 +1361,10 @@ class Session:
             if t is None or t.status != "queued":
                 continue  # dismissed or finished from the list meanwhile
             try:
-                await self.start(t.title, key=key, user=key in self.user_tasks)
-                return
+                await self.start(t.title, key=key, user=key in self.user_tasks, queued=True)
+                if self.turn_busy():
+                    return  # it runs; its end starts the next one
+                continue  # it needed no turn (a routine saved): the next one
             except Exception as exc:
                 message = f"Task did not start: {error_text(exc)}"[:300]
                 self.stopped.add(key)
@@ -1339,17 +1397,29 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, spoken_at=None):
+    async def start(
+        self, text, mode=None, provider=None, decider=None, key=None, user=False, spoken_at=None, queued=False
+    ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not.
         spoken_at: time.monotonic() at the end of speech, for a spoken request;
-        anything else is timed from now (time_first_action)."""
+        anything else is timed from now (time_first_action).
+        queued=True: `key` is a request said while the task before it ran
+        (`queue`), sorted like a new one in the same order as `sort_words`:
+        a routine save, a routine, a coding agent, an instant command, then
+        the planner. A task re-activated from the list is always planned."""
         arrived = (spoken_at, "voice") if spoken_at is not None else (time.monotonic(), "text")
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
-        if user and key is None and provider is None and (saved := await self.save_routine(text)) is not None:
+        fresh = key is None or queued
+        if user and fresh and provider is None and (saved := await self.save_routine(text)) is not None:
+            if key is not None:
+                # The queued entry was these words: saved, it has nothing to run.
+                self.tasks.note("saved as a routine", key)
+                self.tasks.done(key)
+                await self.publish_tasks()
             return saved
         self.routine_offer = None  # a new task: "save that" no longer means the one before
         ran = None
@@ -1360,30 +1430,23 @@ class Session:
                 ran = self.paused[1]
             self.paused = None
         self.validate_mode(mode or self.mode)
-        # "ask Claude Code to ..." hands the work to a coding agent; never the
-        # planner, even when handing off is off (it says so instead).
-        if provider is None and (asked := handoff.detect(text)) is not None:
-            return self.start_handoff(text, asked, mode, key=key, user=user)
         routine = None
-        if user and key is None and provider is None:
+        if user and fresh and provider is None:
             routine = routines.match(self.routines, text)
             if routine and (
                 not self.private_capture or routine.target != self.target_app or (mode or self.mode) == "guide"
             ):
                 raise ValueError("share the routine's target app in an acting mode or dry-run")
+        # "ask Claude Code to ..." hands the work to a coding agent; never the
+        # planner, even when handing off is off (it says so instead).
+        if routine is None and provider is None and (asked := handoff.detect(text)) is not None:
+            return self.start_handoff(text, asked, mode, key=key, user=user)
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
-        if routine is None and key is None and provider is None:
-            # Browser shortcuts need the app input goes to: the target, else
-            # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
-            intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
-            )
-            if intent is not None:
-                return self.start_instant(text, intent, mode, decider, user=user, arrived=arrived)
+        if routine is None and fresh and provider is None:
+            if (intent := self.instant_intent(text)) is not None:
+                return self.start_instant(text, intent, mode, decider, user=user, arrived=arrived, key=key)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1757,6 +1820,7 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+        self.start_queued()  # what was said while the agent worked runs next
 
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
@@ -1771,10 +1835,11 @@ class Session:
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False, arrived=None):
-        """Run an instant command as a task of its own (src/freefall/instant.py)."""
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, arrived=None, key=None):
+        """Run an instant command as a task of its own (src/freefall/instant.py).
+        `key`: the queued request it was said as, while the task before ran."""
         self.mode = mode or self.mode
-        t = self.tasks.add(text, activate=True)
+        t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if user:
             self.user_tasks.add(t.id)
         if self.telemetry:
