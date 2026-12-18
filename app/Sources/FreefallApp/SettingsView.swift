@@ -550,6 +550,18 @@ struct SettingsView: View {
                          ? "Open VoiceStudio to hear its voices. Until it is open, replies use the voice on this Mac."
                          : "Spoken by VoiceStudio on this Mac. The fast voices start at once; a saved voice sounds like its recording but takes a few seconds. Nothing leaves the Mac.")
                         .font(T.callout).foregroundStyle(P.ink2)
+                    LabeledContent("Check") {
+                        HStack(spacing: 8) {
+                            if state.voiceCheck == .checking { ProgressView().controlSize(.small) }
+                            Button("Check voice") { state.checkVoice() }
+                                .disabled(state.voiceCheck == .checking)
+                                .accessibilityHint("Asks VoiceStudio for the chosen voice and times how long it takes to start. Nothing is played.")
+                        }
+                    }
+                    .disabled(!state.voiceOn)
+                    if case .done(let r) = state.voiceCheck {
+                        Text(r.message).font(T.callout).foregroundStyle(r.ok ? P.ink2 : P.cutaway)
+                    }
                 }
                 HStack {
                     Text("Rate").accessibilityHidden(true)
@@ -565,15 +577,23 @@ struct SettingsView: View {
                         .accessibilityHint("Speaks one sample line in the chosen voice. No microphone needed.")
                 }
                 .disabled(!state.voiceOn)
-                Text(state.voiceEngine == .system
-                     ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
-                     : (KeychainStore.has(account: "OPENAI_API_KEY")
-                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
-                    .font(T.callout).foregroundStyle(P.ink2)
+                Text(voiceFootnote).font(T.callout).foregroundStyle(P.ink2)
             }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    /// Under Spoken replies: where the voice comes from, and what stops it.
+    var voiceFootnote: String {
+        let stops = "Only the first sentence of a reply is spoken. Talking, typing or Esc stops it at once."
+        switch state.voiceEngine {
+        case .system: return "Spoken on this Mac: no key, nothing leaves your computer. " + stops
+        case .voicestudio: return "When VoiceStudio is slow or closed, the voice on this Mac says the reply. " + stops
+        case .openai:
+            return KeychainStore.has(account: "OPENAI_API_KEY")
+                ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. " + stops
+                : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."
+        }
     }
 
     @ViewState var launchAtLogin = false

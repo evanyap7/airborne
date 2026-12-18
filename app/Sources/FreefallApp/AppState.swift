@@ -360,6 +360,7 @@ final class AppState: ObservableObject {
 
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
+        voiceCheck = nil  // a check was for the voice before this change
         session?.speakLive = liveVoice
         session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
     }
@@ -376,6 +377,31 @@ final class AppState: ObservableObject {
         s.enabled = true
         testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") })
         testVoice?.speak(text)
+    }
+
+    /// Settings > Voice > Check voice (VoiceStudio): nil before a check.
+    enum VoiceCheckState: Equatable {
+        case checking
+        case done(VoiceCheck.Result)
+    }
+    @Published var voiceCheck: VoiceCheckState?
+    /// Runs the check for (voice, rate). Tests replace it, so they never ask
+    /// the VoiceStudio running on this Mac.
+    var runVoiceCheck: (String, Double) async -> VoiceCheck.Result = { voice, rate in
+        await VoiceCheck.run(voice: voice, rate: rate)
+    }
+
+    /// Asks VoiceStudio about the chosen voice and times its first audio.
+    /// Nothing is played.
+    func checkVoice() {
+        guard voiceCheck != .checking else { return }
+        let voice = voiceName.isEmpty ? SpeechSettings.voiceStudioDefaultVoice : voiceName
+        voiceCheck = .checking
+        let run = runVoiceCheck, rate = voiceRate
+        Task { @MainActor [weak self] in
+            let result = await run(voice, rate)
+            self?.voiceCheck = .done(result)
+        }
     }
 
     /// The user started talking or typing: every voice goes quiet at once,

@@ -59,3 +59,22 @@ private func voiceState(_ name: String) -> AppState {
     #expect(reply.stops >= 2 && test.stops == 2)
     s.stopListening()
 }
+
+@MainActor @Test func checkVoiceShowsTheResultAndClearsWhenTheVoiceChanges() async {
+    let s = voiceState("check")
+    s.voiceOn = true
+    s.voiceEngine = .voicestudio
+    var asked: [String] = []
+    s.runVoiceCheck = { voice, _ in
+        asked.append(voice)
+        return VoiceCheck.Result(ok: false, message: "VoiceStudio is not open. Open it and try again.")
+    }
+    s.checkVoice()
+    #expect(s.voiceCheck == .checking)
+    let end = Date().addingTimeInterval(2)
+    while s.voiceCheck == .checking && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    #expect(asked == [SpeechSettings.voiceStudioDefaultVoice])  // "Default" is the fast voice
+    #expect(s.voiceCheck == .done(VoiceCheck.Result(ok: false, message: "VoiceStudio is not open. Open it and try again.")))
+    s.voiceName = "kokoro:af_heart"
+    #expect(s.voiceCheck == nil)  // that answer was about the old voice
+}
