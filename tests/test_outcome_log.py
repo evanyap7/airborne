@@ -279,3 +279,44 @@ def test_a_spoken_request_is_timed_from_the_release_of_the_talk_keys(monkeypatch
     spoken, typed = [r for r in rows(path) if "first_action_ms" in r]
     assert spoken["first_action_ms"] >= 200 and (spoken["via"], spoken["instant"]) == ("voice", True)
     assert typed["first_action_ms"] < 200 and (typed["via"], typed["instant"]) == ("text", True)
+
+
+def test_a_second_press_while_transcribing_keeps_the_first_requests_end_of_speech(monkeypatch, tmp_path):
+    # The second press is refused (audio_busy): its release must not become
+    # the end of speech of the request still being transcribed.
+    from test_instant import NoNetwork
+    from test_instant import client as instant_client
+    from test_issue264_ptt import voiced
+
+    from freefall.server.session import HEADER
+
+    as_brain_host(monkeypatch, "macos")
+    NoNetwork(monkeypatch)
+    path = tmp_path / "outcomes.jsonl"
+    gate = asyncio.Event()
+
+    class SlowSTT:
+        name = "fake:slow"
+
+        async def transcribe(self, pcm, rate):
+            await gate.wait()
+            return "scroll down"
+
+    monkeypatch.setattr("freefall.server.session.make_stt", lambda *a, **kw: SlowSTT())
+
+    async def main():
+        async with instant_client("dry-run") as (ws, s):
+            s.outcomes = OutcomeLog(path, s.id)
+            await ws.send(HEADER.pack(2, 0, 1) + voiced(160))
+            await send(ws, "input.audio.end")
+            await asyncio.sleep(0.3)
+            await ws.send(HEADER.pack(2, 0, 2) + voiced(160))
+            await send(ws, "input.audio.end")
+            await until(ws, "error", code="audio_busy")
+            gate.set()
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "computer.label.updated", label="Listening")
+
+    asyncio.run(main())
+    (spoken,) = [r for r in rows(path) if "first_action_ms" in r]
+    assert spoken["via"] == "voice" and spoken["first_action_ms"] >= 300, spoken

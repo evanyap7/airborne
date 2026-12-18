@@ -821,8 +821,6 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
-                # The end of speech: a spoken request's first action is timed from here.
-                self.talk_ended = time.monotonic()
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -839,6 +837,10 @@ class Session:
                     self.drop_audio()  # never prepend it to the next utterance
                     await self.emit("error", code="audio_busy", message="Still transcribing, try again")
                     return
+                # The end of speech: a spoken request's first action is timed
+                # from here. Not on a refused press, which would move the end
+                # of the request still being transcribed.
+                self.talk_ended = time.monotonic()
                 if not self.audio:
                     await self.emit("error", code="audio_empty", message="No audio: hold the talk keys")
                     return
