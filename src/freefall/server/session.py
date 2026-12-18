@@ -1274,14 +1274,18 @@ class Session:
 
     def follow_hint(self, key):
         """For a queued task: the task it was said during and how that ended,
-        fenced like the earlier tasks (its result is a model's summary)."""
+        fenced like the earlier tasks (its result is a model's summary).
+        With Memory off only that it was said then: no earlier task goes
+        to the model (`history`)."""
         before = self.follows.pop(key, None)
         t = self.tasks.get(before) if before is not None else None
         if t is None:
             return None
+        said = "The user asked for this while the task before it ran; it runs now that it ended."
+        if not self.memory:
+            return said
         notes = self.tasks.notes(t.id, limit=1)
-        hint = history_hint([(t.title, notes[-1] if notes else "ended", t.id in self.user_tasks)])
-        return "The user asked for this while the task before it ran; it runs now that it ended. " + hint
+        return said + " " + history_hint([(t.title, notes[-1] if notes else "ended", t.id in self.user_tasks)])
 
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""

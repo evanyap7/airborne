@@ -94,6 +94,7 @@ def test_a_spoken_correction_replans_the_same_way(monkeypatch):
 
 def test_a_new_request_joins_the_list_and_runs_after_the_task(monkeypatch):
     async def script(ws, s):
+        await send(ws, "memory.set", text="Stated preferences: I use Safari")
         await send(ws, "input.text.append", text="find the newest email from Sam")
         first = (await until(ws, "computer.commands"))["cmds"][0]
         await send(ws, "input.text.append", text="and then make a note that says buy eggs")
@@ -116,6 +117,31 @@ def test_a_new_request_joins_the_list_and_runs_after_the_task(monkeypatch):
     assert "Then the user said" not in seen[1][1]  # not a correction of the first task
     assert "Task: make a note that says buy eggs" in seen[2][1]
     assert "while the task before it ran" in seen[2][1] and "find the newest email from Sam" in seen[2][1]
+
+
+def test_with_memory_off_a_queued_request_is_not_told_the_task_before_it(monkeypatch):
+    # Memory off keeps earlier tasks from the model: the one it was said
+    # during too, its request and the model's summary of what it saw.
+    async def script(ws, s):
+        assert not s.memory
+        await send(ws, "input.text.append", text="find the newest email from Sam")
+        first = (await until(ws, "computer.commands"))["cmds"][0]
+        await send(ws, "input.text.append", text="and then make a note that says buy eggs")
+        queued = await until(ws, "task.updated", state="queued")
+        await ack(ws, first)
+        await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+        await until(ws, "task.updated", state="active", task_id=queued["task_id"])
+        await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+        await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+        await until(ws, "task.updated", state="done", task_id=queued["task_id"])
+
+    seen = run(
+        monkeypatch,
+        [['open "Notes"'], ['done "found the email about the Q3 budget"'], ['click 30 30'], ['done "noted"']],
+        script,
+    )
+    assert "Task: make a note that says buy eggs" in seen[2][1]
+    assert "newest email from Sam" not in seen[2][1] and "Q3 budget" not in seen[2][1]
 
 
 def test_a_stop_drops_what_was_queued(monkeypatch):
