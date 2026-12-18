@@ -257,7 +257,7 @@ import Testing
         let pid = try #require(b.process?.processIdentifier)
         // The brain found the key in its environment and says so by name.
         let log = b.logTail()
-        #expect(log.contains("uses OPENROUTER_API_KEY, from Freefall.app (Keychain)"), "log: \(log)")
+        #expect(log.contains("uses OPENROUTER_API_KEY, from Airborne.app (Keychain)"), "log: \(log)")
         // Never in the log, never in ps-visible arguments.
         #expect(!log.contains(Self.syntheticKey))
         let argv = arguments(of: pid)

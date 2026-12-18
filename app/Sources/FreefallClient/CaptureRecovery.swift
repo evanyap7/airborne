@@ -43,7 +43,7 @@ extension ClientSession {
     /// `frames_held` while capture restarts. The brain waits, and acts on
     /// nothing it saw before.
     static let reconnecting = "reconnecting to the screen"
-    static let sharingOff = "screen sharing was turned off; reconnect Freefall to share the screen again"
+    static let sharingOff = "screen sharing was turned off; reconnect Airborne to share the screen again"
 
     func captureEnded(_ source: ScreenCapturer, _ why: ScreenCapturer.Ending) {
         guard capturer === source, !source.stopped else { return }
@@ -54,7 +54,7 @@ extension ClientSession {
             sharingTurnedOff = true
             holdFrames(Self.sharingOff, since: clock.now())
             overlay?.model.showError("Screen sharing is off")
-            events.error(ErrorEvent(code: "capture_stopped", message: "Screen sharing was turned off. Reconnect Freefall to share the screen again."))
+            events.error(ErrorEvent(code: "capture_stopped", message: "Screen sharing was turned off. Reconnect Airborne to share the screen again."))
             return
         }
         holdFrames(Self.reconnecting, since: clock.now())
