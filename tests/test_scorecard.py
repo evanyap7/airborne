@@ -233,3 +233,31 @@ def test_a_task_that_ended_in_error_says_why_and_turns_planned_again_are_counted
     got = card.measure(rows)
     assert got["why"] == "the planner returned no text (the model stopped with end_turn)" and got["retries"] == 1
     assert card.measure([dict(turn=1, tokens_in=1, tokens_out=1)])["retries"] == 0
+
+
+def test_the_time_to_the_first_action_is_read_from_its_row(card):
+    rows = [
+        dict(step="click", gate="allow"),
+        dict(ran="click", ok=True, ms=4),
+        dict(first_action_ms=1250, id=3, via="text", instant=False),
+        dict(ran="click", ok=True, ms=4),
+    ]
+    got = card.measure(rows)
+    assert got["first_action_s"] == 1.25 and got["steps"] == 2
+    assert card.measure([dict(ran="click", ok=True, ms=4)])["first_action_s"] is None
+
+
+def test_the_summary_gives_the_median_first_action_next_to_the_median_time(card):
+    base = dict(id="a", approvals=0, tokens_in=10, tokens_out=1, steps=1, failed_steps=0, worked=True, state="done")
+    runs = [
+        dict(base, seconds=4.0, first_action_s=0.5),
+        dict(base, seconds=6.0, first_action_s=1.5),
+        dict(base, seconds=8.0, first_action_s=None),  # it never acted: not in that median
+    ]
+    assert "median 6.0 s (first action 1.0 s)," in card.summary(runs)
+
+
+def test_a_card_from_before_first_action_times_still_shows(card):
+    old = dict(id="a", seconds=2.0, approvals=0, tokens_in=10, tokens_out=1, steps=1, failed_steps=0)
+    text = card.summary([dict(old, worked=True, state="done", why=None)])
+    assert "median 2.0 s, 0 approvals" in text and "first action" not in text

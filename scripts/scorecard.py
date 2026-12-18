@@ -8,7 +8,9 @@
 Each run calls the model you chose in the app and is billed by its provider,
 so nothing runs without --paid. Start the app first, with `log_outcomes = true`
 in ~/.config/freefall/config.toml: steps, approvals, times and tokens come
-from that log, and whether it worked comes from you. Results stay in
+from that log, and whether it worked comes from you. The summary gives the
+median time to the end of each run and, next to it, the median time from the
+request to its first action (a click, key or scroll that ran). Results stay in
 ~/.freefall/scorecards. Requests are typed, not spoken: this measures acting,
 not hearing. After Return you get --wait seconds to click the right window.
 
@@ -37,6 +39,9 @@ FINAL = {"done", "failed", "stopped", "cancelled"}
 def measure(rows: list[dict]) -> dict:
     """What the outcome log says about one run."""
     acted = [r for r in rows if r.get("ran") not in (None, "say", "done", "note", "task", "wait")]
+    # From the request to its first action. Logs from before this row was
+    # written have none: then it is None, like a run that never acted.
+    first = next((r["first_action_ms"] for r in rows if isinstance(r.get("first_action_ms"), (int, float))), None)
     return dict(
         steps=len(acted),
         failed_steps=sum(not r["ok"] for r in acted),
@@ -47,6 +52,7 @@ def measure(rows: list[dict]) -> dict:
         tokens_stored=sum(r.get("tokens_stored", 0) for r in rows),
         retries=sum("retry" in r for r in rows),  # turns planned again after an empty reply or a blip
         why=next((r.get("why") or r["error"] for r in rows if "error" in r and "ran" not in r), None),
+        first_action_s=None if first is None else round(first / 1000, 2),
     )
 
 
@@ -62,8 +68,11 @@ def summary(runs: list[dict]) -> str:
     cached, stored = (sum(r.get(k, 0) for r in runs) for k in ("tokens_cached", "tokens_stored"))
     cache = f" (and {cached} from the cache, {stored} stored in it)" if cached or stored else ""
     silent = sum(not r["worked"] and r["state"] != "done" and not r["why"] for r in runs)
+    # Cards saved before first actions were timed have none.
+    firsts = [r["first_action_s"] for r in runs if r.get("first_action_s") is not None]
+    first = f" (first action {statistics.median(firsts):.1f} s)" if firsts else ""
     lines.append(
-        f"{good} of {len(runs)} worked ({good / len(runs):.0%}), median {statistics.median(r['seconds'] for r in runs):.1f} s, "
+        f"{good} of {len(runs)} worked ({good / len(runs):.0%}), median {statistics.median(r['seconds'] for r in runs):.1f} s{first}, "
         f"{sum(r['approvals'] for r in runs)} approvals asked, {silent} ended without a reason, "
         f"{sum(r['tokens_in'] for r in runs)} tokens in{cache} and {sum(r['tokens_out'] for r in runs)} out"
     )
@@ -183,7 +192,8 @@ def main(argv=None) -> int:
                 print("The app is not writing its log. Restart it, then start again.", file=sys.stderr)
                 return 1
             heard = f" The follow-up was taken as: {run['then']}." if "then" in run else ""
-            print(f"{run['state']} in {run['seconds']} s. {run['why'] or ''}{heard}")
+            first = "" if run.get("first_action_s") is None else f", first action at {run['first_action_s']} s"
+            print(f"{run['state']} in {run['seconds']} s{first}. {run['why'] or ''}{heard}")
             run["worked"] = input(f"Expected: {t['done']} Did it? [y/N] ").strip().lower() in ("y", "yes")
             runs.append(run)
             out.write_text(json.dumps(runs, indent=1))  # after every run, so a stop loses nothing
