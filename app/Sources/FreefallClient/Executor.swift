@@ -96,13 +96,22 @@ public final class Executor {
     }
     /// The same list for any app: every on-screen window that can take a
     /// click now, front to back, marked when `pid` owns it. Replaceable in tests.
-    public lazy var stackFor: (pid_t) -> [StackedWindow]? = { [unowned self] pid in
+    public lazy var stackFor: (pid_t) -> [StackedWindow]? = { [unowned self] pid in Self.liveStack(for: pid, own: self.ownPID) }
+    /// The windows on screen right now, as `stackFor` sees them. Safe on any thread.
+    static func liveStack(for pid: pid_t, own: pid_t = ProcessInfo.processInfo.processIdentifier) -> [StackedWindow] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
-        let own = OwnWindows.snapshot()
-        return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
+        let mine = OwnWindows.snapshot()
+        return clickStack(info, target: pid, own: own, ownClickThrough: mine.clickThrough, ownTakingClicks: mine.takingClicks)
     }
+    /// Whole screen with no target app: the session lists the buttons and
+    /// fields of the app in front (`ax.elements.front`), and element commands
+    /// act on the app an element was listed from, while that app's own window
+    /// still shows it. Off: element commands need a target app.
+    public var frontElements = false
+    /// An element as it reads now, for the check before acting. Replaceable in tests.
+    var snapshotOf: (AXNode) -> ElementSnapshot? = { ElementReader.snapshot($0) }
     /// The app whose window is on top at a point, never Freefall itself.
     /// Replaceable in tests.
     public lazy var appAt: (CGPoint) -> pid_t? = { [unowned self] p in Apps.pidAt(p, excluding: [self.ownPID]) }
@@ -966,11 +975,26 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+        let pid: pid_t
+        if let name = targetApp {
+            guard let found = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+            pid = found
+        } else {
+            // Whole screen: the app the element was listed from (the one in
+            // front then). Never Freefall itself.
+            guard frontElements else { return fail("no_target_app") }
+            guard expected.pid != ownPID else { return fail("off_target_element") }
+            pid = expected.pid
+        }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
-        let now = ElementReader.snapshot(node)
+        let now = snapshotOf(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
         guard let now else { return fail("stale_target", "element gone") }
+        // Listed because the app's own window showed it. Covered since (the
+        // person brought another window over it): the list no longer holds.
+        if targetApp == nil, !ElementOrdering.isShown(now, stack: stackFor(pid) ?? []) {
+            return fail("stale_target", "element covered by another window")
+        }
         let center = now.center.map { CGPoint(x: $0.x, y: $0.y) }
         if cmd.isShow {
             // Re-read and checked like any element line; then only shown.
