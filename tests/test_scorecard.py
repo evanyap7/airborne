@@ -261,3 +261,25 @@ def test_a_card_from_before_first_action_times_still_shows(card):
     old = dict(id="a", seconds=2.0, approvals=0, tokens_in=10, tokens_out=1, steps=1, failed_steps=0)
     text = card.summary([dict(old, worked=True, state="done", why=None)])
     assert "median 2.0 s, 0 approvals" in text and "first action" not in text
+
+
+def test_a_run_is_priced_by_the_same_table_as_the_app(card):
+    from freefall.pricing import Spend
+
+    rows = [
+        dict(turn=1, model="openrouter:anthropic/claude-haiku-5.5", tokens_in=4000, tokens_out=120, tokens_stored=3000),
+        dict(ran="click", ok=True, ms=3),
+        dict(turn=2, model="openrouter:anthropic/claude-haiku-5.5", tokens_in=200, tokens_out=40, tokens_cached=3000),
+    ]
+    got = card.measure(rows)
+    assert got["usd"] == Spend.of(rows).usd > 0 and got["unpriced_tokens"] == 0
+    run = dict(got, id="a", seconds=2.0, worked=True, state="done")
+    assert "$0.0009 in all" in card.summary([run])
+
+
+def test_a_model_with_no_price_is_counted_in_tokens_not_dollars(card):
+    got = card.measure([dict(turn=1, model="deepseek:deepseek-flash", tokens_in=300, tokens_out=20)])
+    assert got["usd"] is None and got["unpriced_tokens"] == 320
+    run = dict(got, id="a", seconds=2.0, worked=True, state="done", why=None)
+    text = card.summary([run])
+    assert "$" not in text and "1 run with no known price" in text

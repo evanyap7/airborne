@@ -8,9 +8,10 @@
 Each run calls the model you chose in the app and is billed by its provider,
 so nothing runs without --paid. Start the app first, with `log_outcomes = true`
 in ~/.config/freefall/config.toml: steps, approvals, times and tokens come
-from that log, and whether it worked comes from you. The summary gives the
-median time to the end of each run and, next to it, the median time from the
-request to its first action (a click, key or scroll that ran). Results stay in
+from that log, priced by the app's own table (src/freefall/prices.json), and
+whether it worked comes from you. The summary gives the median time to the
+end of each run and, next to it, the median time from the request to its
+first action (a click, key or scroll that ran). Results stay in
 ~/.freefall/scorecards. Requests are typed, not spoken: this measures acting,
 not hearing. After Return you get --wait seconds to click the right window.
 
@@ -29,6 +30,8 @@ import sys
 import time
 from pathlib import Path
 
+from freefall.pricing import Spend, dollars
+
 TASKS = Path(__file__).with_suffix(".json")
 DATA = Path.home() / ".freefall"
 LIMIT_S = 180
@@ -42,6 +45,7 @@ def measure(rows: list[dict]) -> dict:
     # From the request to its first action. Logs from before this row was
     # written have none: then it is None, like a run that never acted.
     first = next((r["first_action_ms"] for r in rows if isinstance(r.get("first_action_ms"), (int, float))), None)
+    spend = Spend.of(rows)  # the app prices a task the same way: they cannot disagree
     return dict(
         steps=len(acted),
         failed_steps=sum(not r["ok"] for r in acted),
@@ -51,6 +55,8 @@ def measure(rows: list[dict]) -> dict:
         tokens_cached=sum(r.get("tokens_cached", 0) for r in rows),
         tokens_stored=sum(r.get("tokens_stored", 0) for r in rows),
         retries=sum("retry" in r for r in rows),  # turns planned again after an empty reply or a blip
+        usd=spend.usd if spend.priced else None,  # None: a model with no known price
+        unpriced_tokens=spend.unpriced_tokens,
         why=next((r.get("why") or r["error"] for r in rows if "error" in r and "ran" not in r), None),
         first_action_s=None if first is None else round(first / 1000, 2),
     )
@@ -74,9 +80,20 @@ def summary(runs: list[dict]) -> str:
     lines.append(
         f"{good} of {len(runs)} worked ({good / len(runs):.0%}), median {statistics.median(r['seconds'] for r in runs):.1f} s{first}, "
         f"{sum(r['approvals'] for r in runs)} approvals asked, {silent} ended without a reason, "
-        f"{sum(r['tokens_in'] for r in runs)} tokens in{cache} and {sum(r['tokens_out'] for r in runs)} out"
+        f"{sum(r['tokens_in'] for r in runs)} tokens in{cache} and {sum(r['tokens_out'] for r in runs)} out{cost(runs)}"
     )
     return "\n".join(lines)
+
+
+def cost(runs: list[dict]) -> str:
+    """The priced runs' dollars, and how many runs had no known price. Cards
+    saved before runs were priced have no usd: they add nothing."""
+    priced = [r["usd"] for r in runs if r.get("usd") is not None]
+    unknown = sum("usd" in r and r["usd"] is None for r in runs)
+    parts = [f"{dollars(sum(priced))} in all"] if priced else []
+    if unknown:
+        parts.append(f"{unknown} run{'s' if unknown > 1 else ''} with no known price")
+    return ", " + ", ".join(parts) if parts else ""
 
 
 async def call(op: str, **args):
