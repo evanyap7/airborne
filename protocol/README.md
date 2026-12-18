@@ -70,7 +70,7 @@ sorts what it hears with fixed rules, no model call (`src/freefall/steer.py`):
 - Exactly a short yes or no (yes, go ahead, do it; no, do not) answers the
   approval that was open when the user began: for push to talk, when its
   first audio arrived; for text, when it arrived. An approval that opened
-  after that, or one shown for under 0.3 s, is never answered by it. Only
+  after that, or one shown for under 0.5 s, is never answered by it. Only
   filler ("maybe", "yes no") leaves the approval open.
 - A request that starts with also, and then, after that, `next,` or when you
   are done joins the task list (`task.updated` state `queued`) and runs after

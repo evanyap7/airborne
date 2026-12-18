@@ -267,7 +267,9 @@ MAX_TALK_S = 120
 
 # A spoken or typed yes answers only an approval the user could see when they
 # began: open this long before then. One that opened later is never answered.
-APPROVAL_SEEN_S = 0.3
+# As long as the pill's own settle time (BuddyModel.approveSettle): a spoken
+# yes is timed from its first sound, after the microphone started.
+APPROVAL_SEEN_S = 0.5
 
 
 class Session:

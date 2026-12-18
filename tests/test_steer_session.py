@@ -229,6 +229,17 @@ def test_a_yes_to_an_approval_that_only_just_appeared_is_not_taken(monkeypatch):
     run(monkeypatch, [[DELETE]], script, seen_s=30)
 
 
+def test_a_spoken_yes_waits_at_least_as_long_as_a_click_on_the_pill():
+    # The brain times a spoken yes from the first sound it receives, after
+    # the microphone has started, so it never takes less than the pill does.
+    import re
+    from pathlib import Path
+
+    swift = (Path(__file__).resolve().parents[1] / "app/Sources/FreefallClient/UI/BuddyModel.swift").read_text()
+    settle = float(re.search(r"static let approveSettle = ([\d.]+)", swift).group(1))
+    assert session_mod.APPROVAL_SEEN_S >= settle
+
+
 @pytest.mark.parametrize("said", ["maybe", "yes no", "um okay"])
 def test_an_unclear_answer_leaves_the_approval_open(monkeypatch, said):
     async def script(ws, s):
