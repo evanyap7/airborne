@@ -103,6 +103,12 @@ RETARGET_POLL_S = 0.05
 # submits the field's form or does nothing; it presses no button).
 # "field" and "combobox": the roles the Rust clients (Windows, Linux) report.
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
+# After two actions in a row that changed nothing, in Background mode: input
+# posted to an app that is not in front can be dropped without any error.
+BACKGROUND_MISSES = (
+    "Two actions in a row changed nothing. In Background mode an app that is not in front can ignore input. "
+    "If no other way works, tell the user with say that the app did not respond and that Drive mode can do it."
+)
 
 
 def moves_focus(cmd: Command) -> bool:
@@ -497,6 +503,7 @@ class Brain:
         self._showed = False  # guide: this turn had a line that was not refused
         self._verdict: Verdict | None = None  # the last line's, read when it is refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
+        self._misses = 0  # actions in a row that changed nothing on screen
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
         # line went past a limit (the rest of the turn is skipped).
@@ -2162,6 +2169,12 @@ class Brain:
                 elif cmd.verb in ("click", "double", "el_press"):
                     no_change = True
                     self.feedback.append(f"No visible screen change after {cmd.as_written}. {self._another_route(cmd)}")
+            if no_change:
+                self._misses += 1
+                if self._misses >= 2 and self.cfg.background:
+                    self.feedback.append(BACKGROUND_MISSES)
+            elif self._last_mutating_cmd is not None:
+                self._misses = 0
             self._last_mutating_cmd = None
         return no_change
 
@@ -2366,6 +2379,7 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         self.task = task
         self._before = None
+        self._misses = 0
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:

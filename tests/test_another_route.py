@@ -1,6 +1,7 @@
 """After an action that changed nothing, the planner is told another way to
 reach the same thing: the numbered element when it clicked by position, a
-click by position when the press by number did nothing.
+click by position when the press by number did nothing, and, after two misses
+in a row in Background mode, to say that Drive mode can do it.
 """
 
 import asyncio
@@ -8,8 +9,9 @@ import asyncio
 from freefall.commands import parse_line
 from freefall.decide.fake import FakeDecider
 from freefall.elements import ElementStore, parse_table
+from freefall.types import Frame
 
-from test_brain import _live
+from test_brain import DISPLAY, _live
 
 W, H = 1280, 831
 FIELD = dict(n=1, role="AXTextField", placeholder="Search", x=4, y=10, w=80, h=16)
@@ -87,3 +89,43 @@ def test_a_press_by_number_that_did_nothing_points_to_a_click_at_its_centre():
     assert "click 105 18" in route
     brain.space = "norm1000"  # the model writes a 0-1000 grid: 105/1280 and 18/831
     assert "click 82 22" in brain._another_route(parse_line("press #2", elements=brain.table))
+
+
+DRIVE = "Drive mode"
+
+
+def test_two_misses_in_a_row_in_background_offer_drive_mode():
+    brain, provider, _ = brain_with(["click 600 400\n", "click 700 500\n", 'done "x"\n'], background=True)
+    asyncio.run(brain.run("open it"))
+    assert DRIVE not in told(provider, 1)  # one miss: just try another way
+    assert DRIVE in told(provider, 2) and "say" in told(provider, 2)
+
+
+def test_drive_mode_is_not_offered_outside_background():
+    brain, provider, _ = brain_with(["click 600 400\n", "click 700 500\n", 'done "x"\n'])
+    asyncio.run(brain.run("open it"))
+    assert DRIVE not in told(provider, 2)
+
+
+def test_an_action_that_worked_in_between_starts_the_count_again():
+    brain, provider, _ = brain_with(
+        ["click 600 400\n", "click 650 450\n", "click 700 500\n", 'done "x"\n'], background=True
+    )
+    run = brain.executor.execute
+    clicks = 0
+
+    async def execute(cmd, frame):
+        nonlocal clicks
+        res = await run(cmd, frame)
+        if cmd.verb == "click":
+            clicks += 1
+            if clicks == 2:  # only the second click moves the screen
+                brain.ring.push(
+                    Frame(b"\xff\xd8moved" + bytes([brain.ring.seq]), W, H, brain.ring.newest().t, display=DISPLAY)
+                )
+        return res
+
+    brain.executor.execute = execute
+    asyncio.run(brain.run("open it"))
+    assert len(provider.calls) == 4
+    assert all(DRIVE not in told(provider, t) for t in (1, 2, 3))
