@@ -393,7 +393,7 @@ Run `freefall serve` with the app connected and the MCP server drives the app th
 |---|---|
 | `openai:<model>` | OpenAI Responses API, streamed |
 | `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
-| `anthropic:<model>` | Anthropic Messages API, streamed |
+| `anthropic:<model>` | Anthropic Messages API, streamed. One conversation per task with prompt caching, at low effort (`claude_effort` in the config file) |
 | `gemini:<model>` | Google Gemini, streamed |
 | `gemini-live:<model>` | Gemini Live API (audio and frames in) |
 | `gemini-computer-use:<model>` | Gemini Computer Use, actions converted to commands |
@@ -514,6 +514,7 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 | Who gets it | What | How often |
 |---|---|---|
 | Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
+| Anthropic, if your model is Claude on an Anthropic key | The task's earlier frames and Claude's replies to them, sent again with each turn so it can see what it already tried. Anthropic keeps that repeated part in its prompt cache for five minutes after its last use | Once per planning turn |
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
