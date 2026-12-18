@@ -156,7 +156,7 @@ flowchart LR
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
 - **Voice that stays on your Mac.** `--stt whisper-local` (Settings > Voice > "Voice stays on this Mac") turns speech into text on a local Whisper server on 127.0.0.1; other hosts, redirects and proxies are refused. See [Voice that stays on your Mac](#voice-that-stays-on-your-mac).
 - **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
-- **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
+- **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", "switch to Spotify", "reopen closed tab", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
 - **Commands run as they stream.** The planner writes one command per line (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment it is complete.
 - **Fast decision model.** Bounded questions (is this speech for me, is the step done, is this action risky, is the plan stale) go to a typed decision backend: OpenAI Decisions, structured output from any provider, TypeSafe, or an offline heuristic.
 - **Realtime and computer-use models.** OpenAI Realtime, Gemini Live and Gemini Computer Use are supported providers.
@@ -478,20 +478,26 @@ point X Y ["label"] | point #N ["label"]                     (Guide mode: show, 
 circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
 ```
 
-**Instant commands.** These requests skip the model: the brain matches them first and sends the lines above through the same safety gate and mode.
+**Instant commands.** These requests skip the model: the brain matches them first and sends the lines above through the same safety gate and mode. A phrase runs only when it is the whole request: "open Spotify and play my liked songs" goes to the model. Nothing that quits, closes, sends, deletes or pays is instant.
 
 | Say or type | Runs |
 |---|---|
 | scroll up / down [N], scroll down a bit | `scroll` at the pointer (push to talk) or the screen centre |
-| next tab, previous tab | `press control+tab`, `press control+shift+tab` |
-| zoom in, zoom out | `press cmd+=`, `press cmd+-` |
+| next tab, previous tab, the tab on the right | `press control+tab`, `press control+shift+tab` |
+| zoom in, zoom out a bit | `press cmd+=`, `press cmd+-` |
+| find, go back, go forward, reload, new tab | `press cmd+f`, `cmd+[`, `cmd+]`, `cmd+r`, `cmd+t`, only in a browser |
+| reopen closed tab, new window, reset zoom | `press cmd+shift+t`, `cmd+n`, `cmd+0`, only in a browser |
+| scroll to the top, scroll to the bottom | `press cmd+up`, `cmd+down`, only in a browser |
+| undo | `press cmd+z` |
 | press cmd+t, press return | `press ...` |
 | click, double click, right click | at the pointer when you release the talk shortcut (⌃Space by default) |
 | type hello, type "see you at 5, ok" | `type "..."` (quote text that reads like a task) |
-| open Safari, open the Downloads folder | `open "..."`: Background and Drive bring it forward, Private mode in Background opens it without taking focus, Dry-run only checks the name |
+| open Safari, switch to Spotify, launch Notes, open the Downloads folder | `open "..."`: Background and Drive bring it forward, Private mode in Background opens it without taking focus, Dry-run only checks the name |
 | open example.com, open github.com/trending | The Mac app adds `https://` to a bare domain with a real top-level domain and opens it in the default browser. One spoken full stop is dropped ("Open Amazon.com."); an app name such as "Open Notes." still opens the app. Private mode requires the shared browser. |
 | open mailto:hello@example.com?subject=Hello%20there | Start a draft in the default mail app. Only `subject` and `body` are supported. Private mode refuses mail drafts. |
 | again, a little more | repeats the last scroll (or half of it) within 15 seconds |
+
+Windows and Linux press Control where a Mac presses Cmd, Alt+Left and Alt+Right to go back and forward, and Control+Home and Control+End for the top and bottom of the page.
 
 On macOS, `open` can use an app's localized display name even when the Mac uses a different language. After trying filenames and running apps, Airborne checks names and bundle identifiers in the usual Applications folders. A translated name never wins over another app's filename, bundle identifier or Info.plist name. If several installed apps match at the same level, nothing opens: use the exact filename or the bundle identifier. In Private mode, `open` still opens only the shared app, whichever of its names you use.
 
