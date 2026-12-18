@@ -268,6 +268,76 @@ public final class Executor {
         return front
     }
 
+    // MARK: - Never-touch apps
+
+    /// Apps the person never lets Airborne act in (Settings > Privacy >
+    /// Never touch). Empty: nothing is checked or looked up.
+    public var neverTouch = NeverTouch()
+    /// A running process's bundle id and name. Replaceable in tests.
+    public var appInfo: (pid_t) -> (bundleID: String?, name: String?)? = { pid in
+        NSRunningApplication(processIdentifier: pid).map { ($0.bundleIdentifier, $0.localizedName) }
+    }
+    /// The process an app name, bundle id or pid names. Replaceable in tests.
+    public var appPID: (String) -> pid_t? = { Apps.find($0)?.processIdentifier }
+    /// The bundle id of the app at a path. Replaceable in tests.
+    public var bundleIDAt: (String) -> String? = { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier }
+
+    /// Private mode: another app's name never goes to the brain.
+    var hidesOtherNames: Bool { targetApp != nil && restrictClicksToTarget }
+
+    /// The refusal for the first of these processes that is on the list, or
+    /// nil. Airborne itself is never refused here.
+    func neverTouched(_ pids: [pid_t?]) -> ExecOutcome? {
+        guard !neverTouch.isEmpty else { return nil }
+        let target = targetApp.flatMap(appPID)
+        for pid in pids.compactMap({ $0 }) where pid != ownPID {
+            guard let info = appInfo(pid), neverTouch.contains(info.bundleID) else { continue }
+            return neverTouchRefusal(name: info.name ?? info.bundleID, isTarget: pid == target)
+        }
+        return nil
+    }
+
+    func neverTouchRefusal(name: String?, isTarget: Bool) -> ExecOutcome {
+        var out = ExecOutcome(ok: false, error: NeverTouch.refusal(app: hidesOtherNames && !isTarget ? nil : name), via: "none")
+        out.localNote = NeverTouch.note(app: name)
+        return out
+    }
+
+    /// Every app a line could act in, checked against the never-touch list:
+    /// the app in front (keys go there, and its windows may be on top), the
+    /// target app, the app under each place the line names (both ends of a
+    /// drag), the pointer's for a button held where it is, and in Background
+    /// without a target the process its events go to. `open` checks what it
+    /// opens instead (open()).
+    func neverTouchCheck(_ cmd: Command, mapping: Mapping?) -> ExecOutcome? {
+        guard !neverTouch.isEmpty, NeverTouch.touches(cmd) else { return nil }
+        if case .open = cmd { return nil }
+        var places: [(Int, Int)]
+        switch cmd {
+        case .drag(let x1, let y1, let x2, let y2): places = [(x1, y1), (x2, y2)]
+        default: places = cmd.point.map { [($0.x, $0.y)] } ?? []
+        }
+        var points: [CGPoint] = mapping.map { m in
+            places.map { p in let g = m.toGlobal(Double(p.0), Double(p.1)); return CGPoint(x: g.x, y: g.y) }
+        } ?? []
+        if case .holdMouse = cmd {
+            let p = pointerLocation()
+            points.append(CGPoint(x: p.x, y: p.y))
+        }
+        var pids: [pid_t?] = [frontmostPID(), targetApp.flatMap(appPID)] + points.map { appAt($0) }
+        if mode == .background, targetApp == nil { pids.append(targetPID(at: points.first)) }
+        return neverTouched(pids)
+    }
+
+    /// `open`: refused when what opens (the app, the browser a link opens
+    /// in, Finder for a folder) is on the list. Opening another app is not,
+    /// even with a listed app in front: it acts in nothing on the list.
+    func neverTouchOpen(_ target: OpenTarget) -> ExecOutcome? {
+        guard !neverTouch.isEmpty, let path = openedIn(target), neverTouch.contains(bundleIDAt(path)) else { return nil }
+        let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        return neverTouchRefusal(name: name, isTarget: isTargetApp(path))
+    }
+
     // MARK: - Execute
 
     /// Marks the time this executor acts, so nothing it posts can approve
@@ -283,6 +353,8 @@ public final class Executor {
         if mode == .guide && !cmd.isGuideSafe {
             return ExecOutcome(ok: false, error: Self.guideRefusal, via: "none")
         }
+        // Never-touch apps: refused before anything is planned or posted.
+        if let refused = neverTouchCheck(cmd, mapping: mapping) { return refused }
         // Lock, log out and Force Quit chords: never, whatever the mode or the
         // path (AX, pid or HID), including keys held earlier. Where keys go only
         // to the shared app, no system shortcut either. Text typed while cmd or
@@ -907,6 +979,7 @@ public final class Executor {
             kind = "folder"
             if targetApp != nil { return fail("off_target_app") }
         }
+        if let refused = neverTouchOpen(target) { return refused }
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
@@ -1016,6 +1089,9 @@ public final class Executor {
             pid = expected.pid
         }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
+        // Never-touch apps: neither the element's app nor, for an acting
+        // line, the app in front (keys and focus may land there).
+        if let refused = neverTouched(NeverTouch.touches(cmd) ? [pid, frontmostPID()] : [pid]) { return refused }
         let now = snapshotOf(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
         guard let now else { return fail("stale_target", "element gone") }
