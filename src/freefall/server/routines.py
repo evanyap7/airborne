@@ -148,6 +148,10 @@ async def _replay(brain, routine: Routine) -> RunResult | None:
         if not error and _stopped(session, brain):
             return RunResult("stopped")  # sent, then stopped: no next step
         if error:
+            if str(error).startswith("never_touch"):
+                # The user keeps that app away from Airborne: no planner
+                # finds another way in (recoverable would hand it over).
+                return RunResult("stopped", "routine action refused: that app is on your never-touch list")
             # The ordinary dispatcher waits for a newer frame on stale_target.
             # Only explicit, unposted refusals can hand off to the planner.
             if error == "stale_target" or recoverable(error, session.mode):

@@ -176,3 +176,26 @@ def test_a_correction_still_replans_the_running_task(tmp_path, monkeypatch):
             assert "Then the user said: make it bold instead" in told(planner)[1]
 
     asyncio.run(run())
+
+
+# ------------------------------------------------------------- never touch
+
+
+def test_a_routine_step_refused_as_never_touch_stops_the_replay_and_asks_no_planner(tmp_path, monkeypatch):
+    # In Background a refused line the planner may recover from hands a
+    # replay over to it. Not this one: the user keeps that app away.
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background") as client:
+            await client.register()
+            client.reply = dict(ok=False, error=NEVER_TOUCH)
+            done = await client.ask("run weekly report")  # app() fails the test if a planner is made
+            assert done["state"] == "stopped" and client.lines == ['type #1 "Jev"']
+            assert any("never-touch" in n for n in done["notes"])
+
+    asyncio.run(run())
+
+
+def test_an_instant_open_refused_as_never_touch_is_not_handed_to_the_planner(monkeypatch):
+    seen, events, last, _ = opened(monkeypatch, "Switch to Bank", NEVER_TOUCH)
+    assert seen == [] and last["state"] == "stopped"
+    assert any(kind == "error" and "never-touch" in d["message"] for kind, d in events)
