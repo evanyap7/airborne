@@ -34,7 +34,13 @@ WRAPPERS = frozenset({"structured", "jev", "typesafe"})
 
 @cache
 def _table() -> dict[str, dict[str, Any]]:
-    return json.loads(PRICES_FILE.read_text(encoding="utf-8"))["models"]
+    # A missing or damaged table prices nothing: the app then shows token
+    # counts, and the task it describes is never stopped by it.
+    try:
+        models = json.loads(PRICES_FILE.read_text(encoding="utf-8"))["models"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    return models if isinstance(models, dict) else {}
 
 
 def model_key(spec: str) -> str:

@@ -80,3 +80,14 @@ def test_a_model_on_this_computer_is_free():
 def test_missing_counts_are_zero_and_other_rows_are_skipped():
     spend = Spend.of([dict(ran="click", ok=True), dict(turn=1, model="openai:gpt-6-luna", tokens_in=None), dict(task="done")])
     assert spend.turns == 1 and spend.usd == 0
+
+
+def test_a_missing_table_prices_nothing_and_breaks_nothing(monkeypatch, tmp_path):
+    monkeypatch.setattr(pricing, "PRICES_FILE", tmp_path / "none.json")
+    pricing._table.cache_clear()
+    try:
+        assert turn_usd("anthropic:claude-haiku-5-5", tokens_in=10) is None
+    finally:
+        monkeypatch.undo()
+        pricing._table.cache_clear()
+    assert turn_usd("anthropic:claude-haiku-5-5", tokens_in=10) is not None
