@@ -227,3 +227,30 @@ def test_a_risky_step_in_a_saved_routine_still_asks(tmp_path, monkeypatch, appro
 def keep_send(client):
     client.frame(FIELD, BUTTON, SEND)
     return keep_send
+
+
+@pytest.mark.parametrize("how", ["brain speech", "on device"])
+def test_saying_do_my_routine_replays_it(tmp_path, monkeypatch, how):
+    async def run():
+        async with app(tmp_path, monkeypatch) as client:
+            await record(client, monkeypatch, 'type #1 "Jev"\npress #2\ndone "searched"\n', "search for Jev")
+            await client.session.heard("Save that as Monday report.")
+            await supply(client)
+
+            def unexpected(*_):
+                pytest.fail("a clean replay never asks the planner")
+
+            monkeypatch.setattr("freefall.server.session.get_provider", unexpected)
+            client.commands.clear()
+            client.frame(dict(FIELD, n=9), dict(BUTTON, n=7))
+            client.after = lambda c: c.frame(dict(BUTTON, n=8))
+            if how == "brain speech":
+                client.session.cfg.stt = "fake:Do my Monday report."
+                await client.session.listen(b"\x00\x30" * 48000)  # 2 s: the fake hears all four words
+            else:
+                await client.receive("input.text.append", text="do my monday report", spoken=True)
+            await asyncio.wait_for(client.session.job, timeout=4)
+            assert client.data("task.updated")[-1]["state"] == "done"
+            assert client.lines == ['type #9 "Jev"', "press #8"]
+
+    asyncio.run(run())
