@@ -279,6 +279,14 @@ stt_language = "fr"
 
 Restart the brain for the change to take effect (quit and reopen the app if it starts the brain for you). For a brain you start yourself, you can also set `FREEFALL_STT_LANGUAGE=fr`. The code goes to speech-to-text (OpenAI, Groq, a compatible server, whisper-local or Gemini) and tells the planner how to read you; Live mode detects the language itself. Leave it unset or empty to keep automatic language detection.
 
+If a name you say often comes out wrong (an app, a person, a product: "bit warden" for Bitwarden), list it in the same file:
+
+```toml
+likely_names = ["Bitwarden", "Ah Boon"]
+```
+
+The planner gets these names with each request, together with the name of the app in front and, for a Claude planner, the names Claude goes by, and reads a word that sounds like one of them as that name. The list goes to the planner's provider only: never to speech-to-text, and never into the run log. A `freefall.toml` in the working directory cannot set it. For a brain you start yourself, `FREEFALL_LIKELY_NAMES="Bitwarden,Ah Boon"` does the same.
+
 The on-device Canary model uses this setting for English (`en`), French (`fr`), German (`de`) and Spanish (`es`). With `auto` or another language, Canary keeps its usual language preference. On-device Parakeet and Whisper still detect the language themselves.
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.

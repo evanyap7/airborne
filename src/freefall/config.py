@@ -87,6 +87,8 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "key_envs",
         "decider",
         "done_check",
+        # Text in the planner's prompt: not for a cloned folder to write.
+        "likely_names",
         # Which other providers and deciders an MCP caller or a client may
         # pick (safety/egress.py).
         "allowed_providers",
@@ -267,6 +269,10 @@ class Config:
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
+    # Names you often say that speech recognition gets wrong (apps, people,
+    # products): `likely_names = ["Bitwarden", "Ah Boon"]`. They go to the
+    # planner with each request, never to the speech service or the run log.
+    likely_names: list[str] = field(default_factory=list)
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner

@@ -11,8 +11,12 @@ import json
 
 from freefall.app_notes import AppNotes
 from freefall.brain.prompt import NAME_CHARS, NAMES_LIMIT, likely_names
+from freefall.config import CWD_CONFIG_UNTRUSTED, Config
+from freefall.providers.fake import FakeProvider
 
+import test_elements
 from test_brain import make
+from test_server import send, until
 
 DONE = ['done "x"\n']
 
@@ -85,3 +89,22 @@ def test_a_name_is_one_short_plain_line():
 
 def test_the_list_is_capped():
     assert len(likely_names([f"App {i}" for i in range(NAMES_LIMIT + 25)])) == NAMES_LIMIT
+
+
+def test_a_config_file_in_the_working_directory_cannot_add_names():
+    # The names are text in the planner's prompt: a cloned folder's freefall.toml must not write there.
+    assert Config().likely_names == [] and "likely_names" in CWD_CONFIG_UNTRUSTED
+
+
+def test_a_session_gives_the_planner_the_names_in_the_users_config(monkeypatch):
+    planner = FakeProvider(script=DONE)
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr(test_elements, "Config", lambda **kw: Config(**kw, likely_names=["Bitwarden"]))
+
+    async def run():
+        async with test_elements.client(decider="local") as (ws, s):
+            await send(ws, "input.text.append", text="find bit warden in the list")
+            await until(ws, "computer.commands")  # the planner has written its first turn
+
+    asyncio.run(run())
+    assert "Bitwarden" in names_line(planner)
