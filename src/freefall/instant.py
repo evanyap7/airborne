@@ -1,16 +1,23 @@
 """Instant commands: a small English grammar matched before any model call.
 
     open <app or folder>       -> open "<name>"
+    switch to | launch | open up <app>   -> open "<name>"  (brings a running app forward)
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
-    next tab | previous tab    -> press control+tab | press control+shift+tab
-    zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
+    next tab | previous tab | tab to the right | the tab on the left
+                               -> press control+tab | press control+shift+tab
+    zoom in | zoom out [a bit] -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
     find | open the find bar | go back | go forward | reload | new tab | undo
     (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
+    reopen closed tab | new window | reset zoom | scroll to the top | scroll to the bottom
+    (and Spanish: reabre la pestaña cerrada, nueva ventana)
+                               -> press cmd+shift+t | cmd+n | cmd+0 | cmd+up | cmd+down
+                                  (ctrl+shift+t, ctrl+n, ctrl+0, ctrl+home, ctrl+end off macOS)
+                                  only in a known browser
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
@@ -21,8 +28,10 @@
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
 model wrote. Anything else, including a phrase that only looks like one of
-these ("open the settings and turn on dark mode", "type a reply to Anna"),
-returns None and goes to the model as before. No model, network or key is
+these ("open the settings and turn on dark mode", "type a reply to Anna",
+"open Spotify and play my liked songs"), returns None and goes to the model
+as before: a phrase matches only as the whole request. Nothing that quits,
+closes, sends, deletes or pays is instant. No model, network or key is
 needed for a match.
 """
 
@@ -70,8 +79,18 @@ _PAGE_SCROLL = re.compile(
 )
 _PAGE_KEY = re.compile(r"^page\s+(up|down)$", re.I)
 _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|screen)$|^another(?:\s+one)?$", re.I)
-_TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.I)
-_ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
+_TAB = re.compile(
+    r"^(?:(?:go|switch|move)\s+(?:over\s+)?to\s+)?(?:the\s+)?"
+    r"(?:(next|previous|prev)\s+tab(?:\s+over)?|tab\s+(?:to|on)\s+the\s+(right|left))$",
+    re.I,
+)
+_ZOOM = re.compile(r"^zoom\s+(in|out)(?:\s+(?:a\s+(?:little\s+)?bit|a\s+little|more))?$", re.I)
+# "switch to Spotify": the app, as `open` would name it. Not a tab, window,
+# mode or account ("switch to dark mode"): those go to the model.
+_SWITCH = re.compile(r"^(?:switch\s+(?:over\s+)?to|launch)\s+(.+)$", re.I | re.S)
+_NOT_AN_APP = frozenset(
+    {"tab", "tabs", "window", "windows", "mode", "view", "page", "screen", "desktop", "space", "account", "profile"}
+)
 _CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$", re.I)
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
@@ -82,22 +101,48 @@ _SHORTCUT_PHRASES = {
         r"|search\s+(?:on\s+)?(?:this|the)\s+page"
         r"|abr[ea]\s+(?:la\s+)?barra\s+de\s+b[uú]squeda|buscar\s+en\s+(?:la|esta)\s+p[aá]gina"
     ),
-    "back": r"(?:go\s+)?back|go\s+back\s+a\s+page|(?:ir\s+)?atr[aá]s|vuelve\s+atr[aá]s|volver(?:\s+atr[aá]s)?|regresar",
-    "forward": r"go\s+forward|(?:ir\s+)?adelante|avanzar",  # a bare "forward" could mean an email
+    "back": (
+        r"(?:go\s+)?back(?:\s+(?:a|one)\s+page)?"
+        r"|(?:ir\s+)?atr[aá]s|vuelve\s+atr[aá]s|volver(?:\s+atr[aá]s)?|regresar"
+    ),
+    # A bare "forward" could mean an email.
+    "forward": r"go\s+forward(?:\s+(?:a|one)\s+page)?|forward\s+(?:a|one)\s+page|(?:ir\s+)?adelante|avanzar",
     "reload": (
-        r"(?:reload|refresh)(?:\s+(?:the|this)\s+page)?"
+        r"(?:reload|refresh)(?:\s+(?:the\s+page|this\s+page|this\s+tab|it))?"
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
+    "reopen_tab": (
+        r"(?:re-?open|restore|bring\s+back)\s+(?:the\s+|that\s+)?(?:last\s+)?(?:closed\s+)?tab"
+        r"(?:\s+i\s+(?:just\s+)?closed)?"
+        r"|open\s+(?:the\s+)?last\s+closed\s+tab|undo\s+closed?\s+tab"
+        r"|reabr(?:e|ir)\s+(?:la\s+)?(?:[uú]ltima\s+)?pesta[nñ]a(?:\s+cerrada)?"
+    ),
+    "new_window": r"(?:open\s+)?(?:a\s+)?new\s+(?:browser\s+)?window|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+ventana",
+    "reset_zoom": (
+        r"(?:reset|restore)\s+(?:the\s+)?zoom|zoom\s+reset|actual\s+size"
+        r"|zoom\s+(?:back\s+)?to\s+(?:normal|100\s*%|100\s+percent)"
+    ),
+    "top": (
+        r"(?:scroll|go|jump)\s+(?:back\s+)?(?:up\s+)?to\s+the\s+top(?:\s+of\s+(?:the|this)\s+page)?"
+        r"|back\s+to\s+(?:the\s+)?top|scroll\s+all\s+the\s+way\s+up"
+    ),
+    "bottom": (
+        r"(?:scroll|go|jump)\s+(?:down\s+)?to\s+the\s+bottom(?:\s+of\s+(?:the|this)\s+page)?"
+        r"|scroll\s+all\s+the\s+way\s+down"
+    ),
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
 # Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
-# in Mail, cmd+f finds in the source, not on a page. They run locally only
+# in Mail, cmd+f finds in the source, not on a page, cmd+up is the enclosing
+# folder in Finder, cmd+0 hides Xcode's navigator. They run locally only
 # when the app input goes to is a known browser; anywhere else (or when the
 # brain does not know the app) the phrase goes to the model. Undo is global.
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
+BROWSER_ONLY = frozenset(
+    {"find", "back", "forward", "reload", "new_tab", "reopen_tab", "new_window", "reset_zoom", "top", "bottom"}
+)
 # Browser app names as the clients report them (macOS localizedName, the
 # Windows and Linux target's name), lowercased, without ".exe".
 _BROWSER_NAMES = frozenset(
@@ -150,8 +195,32 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
         return ("cmd", "]") if mac else ("alt", "right")
-    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
+    if name == "top":
+        return ("cmd", "up") if mac else ("control", "home")
+    if name == "bottom":
+        return ("cmd", "down") if mac else ("control", "end")
+    if name == "reopen_tab":
+        return ("cmd" if mac else "control", "shift", "t")
+    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z", "new_window": "n", "reset_zoom": "0"}[name]
     return ("cmd" if mac else "control", key)
+
+
+def _app_name(rest: str) -> str | None:
+    """The app or folder `open <rest>` names, or None when `rest` reads like a task."""
+    name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
+    name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
+    name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
+    if (
+        not name
+        or len(name) > MAX_OPEN_CHARS
+        or len(name.split()) > 4
+        or not _OPEN_NAME.match(name)
+        or _ARTICLE.match(name)
+        or _TASKY.search(name)
+        or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
+    ):
+        return None
+    return name
 
 
 _REPEAT = re.compile(
@@ -276,20 +345,9 @@ def match(
         return Intent("type", text=body)
 
     if verb == "open" and rest:
-        name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
-        name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
-        name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
-        if (
-            not name
-            or len(name) > MAX_OPEN_CHARS
-            or len(name.split()) > 4
-            or not _OPEN_NAME.match(name)
-            or _ARTICLE.match(name)
-            or _TASKY.search(name)
-            or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
-        ):
-            return None
-        return Intent("open", text=name)
+        # "open up Mail" is "open Mail"; a bare "open up" names nothing.
+        name = _app_name(re.sub(r"^up\s+(?=\S)", "", rest, flags=re.I))
+        return None if name is None else Intent("open", text=name)
 
     m = _SCROLL.match(low)
     if m:
@@ -329,13 +387,18 @@ def match(
 
     m = _TAB.match(low)
     if m:
-        keys = ("control", "tab") if m.group(1) == "next" else ("control", "shift", "tab")
+        forward = m.group(1) == "next" or m.group(2) == "right"
+        keys = ("control", "tab") if forward else ("control", "shift", "tab")
         return Intent("press", keys=keys)
 
     m = _ZOOM.match(low)
     if m:
         shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
         return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
+
+    m = _SWITCH.match(s)
+    if m and (name := _app_name(m[1])) and not _NOT_AN_APP & set(name.lower().split()):
+        return Intent("open", text=name)
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)
