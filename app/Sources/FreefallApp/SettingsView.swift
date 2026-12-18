@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// Settings: 700 x 520, sidebar + grouped forms.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+        case general = "General", voice = "Voice", models = "Models", safety = "Safety", codingAgent = "Coding agent"
+        case shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
         var icon: (String, Color) {
             switch self {
@@ -15,6 +16,7 @@ struct SettingsView: View {
             case .voice: return ("mic.fill", P.canopy)
             case .models: return ("cpu", P.sky)
             case .safety: return ("shield.fill", P.hold)
+            case .codingAgent: return ("chevron.left.forwardslash.chevron.right", P.sky)
             case .shortcuts: return ("command", .gray)
             case .privacy: return ("lock.fill", P.landed)
             case .about: return ("info", .gray)
@@ -33,6 +35,8 @@ struct SettingsView: View {
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
+    /// The coding agent command as typed; saved on Return or Save.
+    @ViewState var agentCommand = ""
 
     var body: some View {
         NavigationSplitView {
@@ -53,6 +57,7 @@ struct SettingsView: View {
                 case .general: general
                 case .models: models
                 case .safety: safety
+                case .codingAgent: codingAgent
                 case .privacy: privacy
                 case .shortcuts: shortcuts
                 case .voice: voice
@@ -244,6 +249,78 @@ struct SettingsView: View {
     }
 
     var safety: some View { Form { safetySection } }
+
+    /// Settings > Coding agent: "ask Claude Code to ..." (CodingAgent, src/freefall/handoff.py).
+    var codingAgent: some View {
+        Form {
+            Section(header: FormHeader("Hand work to a coding agent")) {
+                Toggle(isOn: $state.codingAgentOn) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Let Airborne start a coding agent")
+                        Text("Say \"ask Claude Code to fix the failing test in my airborne project\". Airborne runs it in that folder, then says in one sentence how it went. The full answer is in History.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                Text("It asks first when approvals are on, stops after 10 minutes, and stop or Esc twice ends it. The agent uses your own sign-in, so your request and code go to its company.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+            Section(header: FormHeader("Project folders")) {
+                if state.codingAgentFolders.isEmpty {
+                    Text("No folders yet. The agent works only in folders listed here.").font(T.callout).foregroundStyle(P.ink2)
+                }
+                ForEach(state.codingAgentFolders) { f in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(f.name).font(T.body)
+                            Text(f.path).font(T.caption).foregroundStyle(P.ink3).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                        Button("Remove") { state.removeCodingAgentFolder(path: f.path) }
+                            .accessibilityLabel("Remove \(f.name)")
+                    }
+                }
+                Button("Add Folder…") { chooseAgentFolders() }
+                Text("Say a folder's name to pick it, for example: in my airborne project.").font(T.callout).foregroundStyle(P.ink2)
+            }
+            Section(header: FormHeader("Command")) {
+                TextField("Command", text: $agentCommand)
+                    .font(T.mono)
+                    .onSubmit { saveAgentCommand() }
+                    .accessibilityLabel("Coding agent command")
+                if let problem = CodingAgent.problem(command: agentCommand) {
+                    Text(problem).font(T.callout).foregroundStyle(P.cutaway)
+                }
+                HStack {
+                    Button("Save") { saveAgentCommand() }
+                        .disabled(agentCommand == state.codingAgentCommand || CodingAgent.problem(command: agentCommand) != nil)
+                    Button("Use Claude Code") {
+                        agentCommand = CodingAgent.defaultCommand
+                        saveAgentCommand()
+                    }
+                }
+                Text("Runs without a shell. Your request goes last, as one argument. For Codex: codex exec --sandbox workspace-write. A command that skips the agent's permission checks is refused.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+        .onAppear { agentCommand = state.codingAgentCommand }
+    }
+
+    func saveAgentCommand() {
+        guard CodingAgent.problem(command: agentCommand) == nil else { return }
+        state.codingAgentCommand = agentCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        agentCommand = state.codingAgentCommand
+    }
+
+    func chooseAgentFolders() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Pick the project folders a coding agent may work in."
+        guard panel.runModal() == .OK else { return }
+        state.addCodingAgentFolders(panel.urls.map(\.path))
+    }
 
     var privacy: some View {
         Form {

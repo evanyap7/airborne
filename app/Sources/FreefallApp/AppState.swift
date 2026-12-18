@@ -306,12 +306,18 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// A folder picked in Settings > Coding agent (listed once).
-    func addCodingAgentFolder(path: String) {
-        let folder = CodingAgent.folder(path: path)
-        guard !folder.path.isEmpty, !codingAgentFolders.contains(where: { $0.path == folder.path }) else { return }
-        codingAgentFolders.append(folder)
+    /// Folders picked in Settings > Coding agent, each listed once, in one
+    /// change (one brain restart while on).
+    func addCodingAgentFolders(_ paths: [String]) {
+        var folders = codingAgentFolders
+        for folder in paths.map(CodingAgent.folder(path:))
+        where !folder.path.isEmpty && !folders.contains(where: { $0.path == folder.path }) {
+            folders.append(folder)
+        }
+        if folders != codingAgentFolders { codingAgentFolders = folders }
     }
+
+    func addCodingAgentFolder(path: String) { addCodingAgentFolders([path]) }
 
     func removeCodingAgentFolder(path: String) {
         codingAgentFolders.removeAll { $0.path == path }
