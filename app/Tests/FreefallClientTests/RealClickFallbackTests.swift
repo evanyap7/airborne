@@ -7,7 +7,8 @@ import Testing
 /// Background mode, when Accessibility cannot press the thing: Chromium takes
 /// the pointer moves posted to its process and drops the button and the wheel,
 /// so the link lights up and nothing happens. An app that is in front, at a
-/// spot its own window shows, gets a real click instead.
+/// spot its own window shows, gets a real click instead. And keys go to the
+/// app in front once the person has moved on from the app clicked earlier.
 @Suite struct RealClickFallbackTests {
     static let app: pid_t = 4242
     static let other: pid_t = 777
@@ -117,5 +118,34 @@ import Testing
         #expect(sent(poster).allSatisfy { $0.hasSuffix("pid \(Self.app)") })
         ex.releaseAll()
         #expect(sent(poster).allSatisfy { $0.hasSuffix("pid \(Self.app)") })
+    }
+
+    @Test func keysGoToTheAppInFrontOnceThePersonHasMovedOn() {
+        // Clicked in one app; later a request is spoken over another.
+        let (ex, poster, now) = executor(front: Self.app)
+        _ = click(ex)
+        now.pid = Self.other
+        poster.log = []
+        let out = ex.execute(.press(keys: ["cmd", "t"]), mapping: Self.map)
+        #expect(out.ok)
+        #expect(!sent(poster).isEmpty && sent(poster).allSatisfy { $0.hasSuffix("pid \(Self.other)") })
+    }
+
+    @Test func keysFollowAClickIntoAnAppBehindWhileTheSameAppStaysInFront() {
+        let (ex, poster, _) = executor(front: Self.other)
+        _ = click(ex)
+        poster.log = []
+        _ = ex.execute(.press(keys: ["cmd", "t"]), mapping: Self.map)
+        #expect(!sent(poster).isEmpty && sent(poster).allSatisfy { $0.hasSuffix("pid \(Self.app)") })
+    }
+
+    @Test func heldKeysStayWithTheAppTheyWentDownIn() {
+        let (ex, poster, now) = executor(front: Self.app)
+        _ = click(ex)
+        #expect(ex.execute(.hold(key: "shift"), mapping: Self.map).ok)
+        now.pid = Self.other
+        poster.log = []
+        _ = ex.execute(.press(keys: ["a"]), mapping: Self.map)
+        #expect(!sent(poster).isEmpty && sent(poster).allSatisfy { $0.hasSuffix("pid \(Self.app)") })
     }
 }

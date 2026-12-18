@@ -69,7 +69,9 @@ public final class Executor {
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
-    public private(set) var lastPID: pid_t?
+    public private(set) var lastPID: pid_t? { didSet { frontAtAim = frontmostPID() } }
+    /// The app in front when `lastPID` was last named.
+    private var frontAtAim: pid_t?
     /// Background: the held button went down as a real (HID) event, so it is
     /// let go as one.
     private var realButtonDown = false
@@ -245,9 +247,16 @@ public final class Executor {
             return Apps.find(name)?.processIdentifier
         }
         if let p = point, let pid = appAt(p) { return pid }
-        if let last = lastPID { return last }
-        if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
-        return nil
+        let front = frontmostPID().flatMap { $0 == ownPID ? nil : $0 }
+        if let last = lastPID {
+            // Keys follow the last click, into an app behind too, until the
+            // person moves on: an app in front that is neither the one
+            // clicked nor the one in front then is where they are working
+            // now. (Keys already held stay where they went down.)
+            if held.isEmpty, let front, front != last, front != frontAtAim { return front }
+            return last
+        }
+        return front
     }
 
     // MARK: - Execute
