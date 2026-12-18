@@ -28,6 +28,13 @@ public struct SessionConfig {
     /// the reported frontmost app stay limited to that app.
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
     public var captureEnabled = true
+    /// Sharing the whole screen with no app chosen: also send the buttons and
+    /// fields of the app in front (names and places, never a password
+    /// field), so the model can press one by its number instead of guessing
+    /// where it is. Only what that app's own window shows is listed.
+    public var frontElements = true
+    /// The list of the app in front is sent: whole screen, no app chosen.
+    public var sharesFrontElements: Bool { frontElements && targetApp == nil && captureMode == .screen }
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
@@ -219,6 +226,8 @@ public final class ClientSession {
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
+        executor.frontElements = config.sharesFrontElements
+        simulation.frontElements = config.sharesFrontElements
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
         let browser: () -> URL? = { [weak self] in
@@ -267,6 +276,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
+        if config.sharesFrontElements { c.append(Freefall.frontElementsCapability) }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -776,12 +786,15 @@ public final class ClientSession {
 
     /// After each frame, read the target app's element table for it and send
     /// it when it changed (else a short `unchanged` note, so the brain knows
-    /// the table it has still holds for this frame). Only with a target app:
-    /// the table holds that app's elements and nothing else (in Private mode,
-    /// of the process instance the capture is bound to). One read at a time;
-    /// the newest frame waiting goes next.
+    /// the table it has still holds for this frame). With a target app the
+    /// table holds that app's elements and nothing else (in Private mode,
+    /// of the process instance the capture is bound to). Sharing the whole
+    /// screen with no app chosen (`sharesFrontElements`), it holds what the
+    /// app in front shows in its own windows, never Freefall's own. One read
+    /// at a time; the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        let front = config.sharesFrontElements
+        guard config.targetApp != nil || front, !stopped else { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {
@@ -793,7 +806,9 @@ public final class ClientSession {
         axWork.async { [weak self] in
             let t0 = Date()
             let app = AXSearch.app(target: target, bound: bound)
-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
+            // The app in front: only what its own windows show right now.
+            let stack = front ? app.map { Executor.liveStack(for: $0.processIdentifier) } ?? [] : nil
+            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping, shownIn: stack)
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }

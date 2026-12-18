@@ -19,6 +19,25 @@ import Testing
 
     final class Count { var n = 0 }
 
+    /// The brain takes the list of the app in front only from a client that
+    /// says it sends one: the whole screen shared, no app chosen, switch on.
+    @Test func theSessionOffersTheListOnlyForTheWholeScreenWithTheSwitchOn() {
+        let name = "ax.elements.front"
+        var cfg = SessionConfig()
+        #expect(cfg.frontElements)  // on unless turned off in Settings
+        let on = ClientSession(config: cfg)
+        #expect(on.capabilities.contains(name) && on.executor.frontElements && on.simulation.frontElements)
+        cfg.frontElements = false
+        let off = ClientSession(config: cfg)
+        #expect(!off.capabilities.contains(name) && !off.executor.frontElements && !off.simulation.frontElements)
+        cfg.frontElements = true
+        cfg.targetApp = "FixtureApp"  // an app is chosen: its own list, as before
+        let chosen = ClientSession(config: cfg)
+        #expect(!chosen.capabilities.contains(name) && !chosen.executor.frontElements)
+        cfg.captureMode = .app  // Private mode
+        #expect(!ClientSession(config: cfg).capabilities.contains(name))
+    }
+
     /// An app no Accessibility call can reach, so a press falls back to a
     /// click at the element's centre. `now`: what the element reads as when
     /// the command arrives.

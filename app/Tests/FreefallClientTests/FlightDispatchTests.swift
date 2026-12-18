@@ -178,6 +178,7 @@ import Testing
 
     @MainActor @Test func elementActionRunsWhileTheCompanionIsStillFlying() async throws {
         let (s, overlay) = session()
+        s.simulation.frontElements = false  // as with the list of the app in front turned off in Settings
         var info = AXElementInfo(role: "AXButton", title: "Send", x: 880, y: 490, w: 40, h: 20)
         info.n = 1
         // launchd's pid: with no target app, dry-run refuses it before any AX read.

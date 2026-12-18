@@ -725,6 +725,9 @@ public enum Freefall {
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
     public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
+    /// Added by a client that shares the whole screen with no app chosen and
+    /// sends `ax.elements` for the app in front (what its own windows show).
+    public static let frontElementsCapability = "ax.elements.front"
     /// Instant commands that need no model or key (src/freefall/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }
