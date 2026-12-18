@@ -8,9 +8,11 @@ pixels. The client re-reads the element before acting and refuses with
 `stale_target` when its role, name or frame changed since the table.
 
 Privacy: tables are accepted only from a client that limits capture and input
-to one target app; the client reads only that app's process. Elements whose
-centre is outside the frame are dropped here as well, so nothing the
-screenshot does not show reaches a model through the table.
+to one target app, or from a whole-screen client that lists the app in front
+(capability `ax.elements.front`); either way the client reads one app's
+process. Elements whose centre is outside the frame are dropped here as well,
+and the whole-screen client leaves out what another app's window covers, so
+nothing the screenshot does not show reaches a model through the table.
 """
 
 from __future__ import annotations

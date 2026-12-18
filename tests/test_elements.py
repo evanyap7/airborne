@@ -235,9 +235,17 @@ def test_risk_question_marks_element_text_as_untrusted():
 # ----------------------------------------------------------------- server
 @asynccontextmanager
 async def client(
-    mode="background", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None, platform=None
+    mode="background",
+    target="FixtureApp",
+    decider="local",
+    script=None,
+    monkeypatch=None,
+    modes=None,
+    platform=None,
+    capabilities=None,
 ):
-    """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS)."""
+    """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS).
+    `capabilities`: what the client says it can do in session.create; None leaves it out."""
     hub = Hub(Config(provider="fake", decider=decider, stt="fake:search"))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
@@ -246,6 +254,8 @@ async def client(
                 create["target_app"] = target
             if platform:
                 create["platform"] = platform
+            if capabilities:
+                create["capabilities"] = capabilities
             await send(ws, "session.create", **create)
             await until(ws, "session.created")
             await ws.send(frame())
@@ -386,6 +396,56 @@ def test_tables_only_from_a_target_app_client():
             assert s.elements.latest is None and err
             with pytest.raises(ValueError):
                 await s.call("act", lines=["press #1"])  # no table: rejected, nothing sent
+
+    asyncio.run(run())
+
+
+FRONT = ["ax.elements", "ax.elements.front"]  # a whole-screen client that lists the app in front
+
+
+def test_table_of_the_app_in_front_from_a_whole_screen_client():
+    async def run():
+        async with client(target=None, capabilities=FRONT) as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH))
+            await asyncio.sleep(0.05)
+            assert s.elements.latest.table == "t1"
+            work = asyncio.create_task(s.call("act", lines=["press #2"]))
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "press #2" and c["element"] == dict(table="t1", n=2)
+            await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            assert "ok" in (await work)[-1]
+
+    asyncio.run(run())
+
+
+def test_front_app_element_still_asks_before_a_risky_press():
+    async def run():
+        async with client(target=None, capabilities=FRONT) as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND))
+            await asyncio.sleep(0.05)
+            work = asyncio.create_task(s.call("act", lines=["press #3"]))
+            q = await until(ws, "confirm.request")  # asserts no computer.commands went out first
+            assert q["summary"] == 'press #3 (button "Send")'
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
+            assert "denied" in (await work)[-1]
+
+    asyncio.run(run())
+
+
+def test_planner_gets_the_front_app_table_from_a_whole_screen_client(monkeypatch):
+    planner = FakeProvider(script=['press #2\ndone "searched"\n'])
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        # Dry-run: the scripted model may not act on the whole screen.
+        async with client(mode="dry-run", target=None, decider="fake", capabilities=FRONT) as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, RESULT))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="press search")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "press #2" and c["element"] == dict(table="t1", n=2)
+            msgs = planner.calls[0]["messages"]
+            assert "press #N" in msgs[0].content and '#2 button "Search" @105,18' in msgs[1].content
 
     asyncio.run(run())
 
