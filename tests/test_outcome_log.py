@@ -143,7 +143,7 @@ def test_an_empty_reply_says_so_and_how_the_model_stopped(monkeypatch, tmp_path)
         async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.outcomes = OutcomeLog(path, s.id)
-            await send(ws, "input.text.append", text="switch to my browser")
+            await send(ws, "input.text.append", text="bring up my browser")
             await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
             await until(ws, "task.updated", state="stopped")
             await until(ws, "computer.label.updated", label="Listening")
@@ -202,7 +202,7 @@ def test_a_turn_planned_again_after_an_empty_reply_is_recorded(monkeypatch, tmp_
         async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.outcomes = OutcomeLog(path, s.id)
-            await send(ws, "input.text.append", text="switch to my browser")
+            await send(ws, "input.text.append", text="bring up my browser")
             async with asyncio.timeout(10):
                 while True:
                     event = json.loads(await ws.recv())
