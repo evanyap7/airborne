@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
         state.recordStatus()  // what `freefall-client doctor` reports for this app, not for a terminal
+        state.startVoiceWarmer()  // only while the voice is on and VoiceStudio is the engine
         // Look for a signed-in Codex CLI up front, so a user on the Demo model
         // or without a key is offered the ChatGPT plan without opening Settings.
         // A provider the user never chose is the first model that works here

@@ -361,6 +361,7 @@ final class AppState: ObservableObject {
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
         voiceCheck = nil  // a check was for the voice before this change
+        voiceWarmer.update(speechSettings)
         session?.speakLive = liveVoice
         session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
     }
@@ -377,6 +378,18 @@ final class AppState: ObservableObject {
         s.enabled = true
         testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") })
         testVoice?.speak(text)
+    }
+
+    /// Keeps VoiceStudio's voice loaded while it is the voice (VoiceWarmer).
+    /// Started by the app delegate only, so tests and shots never warm the
+    /// VoiceStudio running on this Mac.
+    var voiceWarmer = VoiceWarmer()
+
+    /// App start: warm VoiceStudio now and keep it warm while it is the voice.
+    func startVoiceWarmer() {
+        voiceWarmer.log = { NSLog("Freefall: %@", $0) }
+        voiceWarmer.update(speechSettings)
+        voiceWarmer.start()
     }
 
     /// Settings > Voice > Check voice (VoiceStudio): nil before a check.
@@ -401,6 +414,7 @@ final class AppState: ObservableObject {
         Task { @MainActor [weak self] in
             let result = await run(voice, rate)
             self?.voiceCheck = .done(result)
+            if result.firstAudio != nil { self?.voiceWarmer.used() }  // the check loaded the voice
         }
     }
 
@@ -1188,6 +1202,7 @@ final class AppState: ObservableObject {
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in
+            self?.voiceWarmer.used()  // a spoken line keeps VoiceStudio loaded too
             self?.demoSaid = text
             self?.showAnswer(text)
         }

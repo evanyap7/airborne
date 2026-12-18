@@ -588,7 +588,8 @@ struct SettingsView: View {
         let stops = "Only the first sentence of a reply is spoken. Talking, typing or Esc stops it at once."
         switch state.voiceEngine {
         case .system: return "Spoken on this Mac: no key, nothing leaves your computer. " + stops
-        case .voicestudio: return "When VoiceStudio is slow or closed, the voice on this Mac says the reply. " + stops
+        case .voicestudio:
+            return "While this voice is on and VoiceStudio is open, Airborne keeps its voice loaded with a short silent request every few minutes. When VoiceStudio is slow or closed, the voice on this Mac says the reply. " + stops
         case .openai:
             return KeychainStore.has(account: "OPENAI_API_KEY")
                 ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. " + stops

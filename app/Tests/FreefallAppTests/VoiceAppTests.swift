@@ -78,3 +78,20 @@ private func voiceState(_ name: String) -> AppState {
     s.voiceName = "kokoro:af_heart"
     #expect(s.voiceCheck == nil)  // that answer was about the old voice
 }
+
+@MainActor @Test func theWarmerFollowsTheVoiceSettingsAndIsNeverStartedByTests() async {
+    let s = voiceState("warm")
+    var asked = 0
+    s.voiceWarmer = VoiceWarmer(load: { _ in asked += 1; throw URLError(.cannotConnectToHost) },
+                                repeating: { _, _ in { } })
+    s.voiceOn = true
+    #expect(s.voiceWarmer.voice == nil)  // the on-device voice: nothing to warm
+    s.voiceEngine = .voicestudio
+    #expect(s.voiceWarmer.voice == SpeechSettings.voiceStudioDefaultVoice)
+    s.voiceName = "kokoro:af_heart"
+    #expect(s.voiceWarmer.voice == "kokoro:af_heart")
+    s.voiceOn = false
+    #expect(s.voiceWarmer.voice == nil)
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    #expect(asked == 0)  // only the app delegate starts it
+}
