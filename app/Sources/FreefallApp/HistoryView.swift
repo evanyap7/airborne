@@ -1,4 +1,5 @@
 import FreefallClient
+import FreefallCore
 import SwiftUI
 
 /// History: tasks by day, each action with its six clocks
@@ -82,6 +83,9 @@ struct HistoryView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(t.title).font(T.title).foregroundStyle(P.ink)
                     Text(meta(t, waited: waited)).font(T.caption).foregroundStyle(P.ink2)
+                    if let cost = Self.costText(t) {
+                        Text(cost).font(T.caption).foregroundStyle(P.ink2)
+                    }
                 }
                 if !t.notes.isEmpty {
                     Text(t.notes.joined(separator: " ")).font(T.body).foregroundStyle(P.ink2)
@@ -120,6 +124,12 @@ struct HistoryView: View {
         var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(t.mode.capitalized) · \(t.steps.count) actions · \(String(format: "%.1f s", t.duration))"
         if waited > 0 { s += String(format: ", %.1f s of it waiting for you", waited / 1000) }
         return s
+    }
+
+    /// "Cost: $0.001", "Cost: free, on this Mac", or the tokens of a model
+    /// with no known price. Nil for a task that called no model.
+    static func costText(_ t: TaskRecord) -> String? {
+        t.cost.map { "Cost: \(CostText.task($0))" }
     }
 
     static let clockNames = ["See", "Send", "Think", "Act", "App", "Check"]

@@ -343,6 +343,10 @@ struct PopoverView: View {
             if state.recent.isEmpty {
                 Text("Nothing yet. Ask for something above.").font(T.callout).foregroundStyle(P.ink2).frame(height: 26)
             }
+            if let line = Self.costLine(recent: state.recent, today: state.spendToday) {
+                Text(line).font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                    .help("The planner model's turns, at list prices. The safety check and speech are not counted.")
+            }
             ForEach(state.recent) { t in
                 HStack(spacing: 8) {
                     StepGlyph(status: t.landed ? .done : .failed)
@@ -355,6 +359,15 @@ struct PopoverView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    /// "Last task: $0.001. Today: $0.04." The newest finished task, when it
+    /// called a model, and today's total, when the brain sent one today.
+    static func costLine(recent: [TaskRecord], today: SpendToday?, now: Date = Date()) -> String? {
+        var parts: [String] = []
+        if let c = recent.first?.cost { parts.append("Last task: \(CostText.task(c)).") }
+        if let d = today, d.isToday(now) { parts.append("Today: \(CostText.today(d.cost)).") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     var footer: some View {

@@ -33,8 +33,24 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var mode: String
     var notes: [String] = []
     var steps: [Step] = []
+    /// What its model turns cost, from the brain. Nil for a task that called
+    /// no model, and in records saved before costs were sent.
+    var cost: TaskCost?
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var landed: Bool { state == "done" }
+}
+
+/// Today's running total, as the brain last sent it, and when: a total from
+/// an earlier day is not today's.
+struct SpendToday: Equatable {
+    var cost: DayCost
+    var received: Date
+
+    static func from(_ t: TaskUpdated, now: Date = Date()) -> SpendToday? {
+        t.today.map { SpendToday(cost: $0, received: now) }
+    }
+
+    func isToday(_ now: Date) -> Bool { Calendar.current.isDate(received, inSameDayAs: now) }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.
@@ -60,11 +76,12 @@ enum TaskBook {
             tasks[i].state = t.state
             tasks[i].title = t.title
             if let n = t.notes { tasks[i].notes = n }
+            if let c = t.cost { tasks[i].cost = c }
             if t.state == "done" || t.state == "stopped" { tasks[i].ended = tasks[i].ended ?? now }
         } else {
             let ended: Date? = t.state == "done" || t.state == "stopped" ? now : nil
             tasks.insert(TaskRecord(id: UUID().uuidString, run: key, title: t.title, state: t.state, started: now, ended: ended,
-                                    mode: mode, notes: t.notes ?? []), at: 0)
+                                    mode: mode, notes: t.notes ?? [], cost: t.cost), at: 0)
         }
         tasks = retainingHistory(tasks, session: session)
     }
@@ -342,6 +359,8 @@ final class AppState: ObservableObject {
     @Published var status: ConnectionStatus = .off
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
+    /// Today's cost total from the brain (popover: "Today: $0.04").
+    @Published var spendToday: SpendToday?
     @Published var draft = ""
     @Published var listening = false
     @Published var live = false
@@ -1505,6 +1524,7 @@ final class AppState: ObservableObject {
 
     func taskUpdated(_ t: TaskUpdated) {
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
+        if let today = SpendToday.from(t) { spendToday = today }
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
