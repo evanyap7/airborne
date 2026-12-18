@@ -94,10 +94,46 @@ extension ClientSession {
         reviveCapture("a new request")
     }
 
+    /// How long after a wake the screen and the brain have to answer.
+    static let wakeCheckDelay = 5.0
+
+    /// The Mac or its display woke, or the screen was unlocked. Capture
+    /// that ended starts now; then the brain is asked to answer and, a moment
+    /// later, a picture taken since the wake must have come. A stream that
+    /// runs with no pictures starts again; a brain that does not answer is
+    /// treated as gone, and the app reconnects. Several notifications of one
+    /// wake check once.
+    func woke(_ why: String) {
+        guard !stopped else { return }
+        reviveCapture(why)
+        wakeTry += 1
+        let this = wakeTry, since = Date()
+        events.log("\(why): checking the screen and the brain")
+        connection.check(timeout: Self.wakeCheckDelay) { [weak self] ok in
+            if ok { self?.events.log("after the wake: the brain answers") }
+        }
+        later(Self.wakeCheckDelay) { [weak self] in
+            guard let self, self.wakeTry == this, !self.stopped else { return }
+            self.checkScreen(since: since)
+        }
+    }
+
+    private func checkScreen(since: Date) {
+        // Not running (already starting again or off), or held on purpose
+        // (a password field, a reconnect under way): nothing to check.
+        guard capturing, let c = capturer, !c.stopped, framesHeld == nil, !sharingTurnedOff else { return }
+        if let last = lastScreenFrameAt, last >= since {
+            events.log("after the wake: the screen comes in")
+            return
+        }
+        events.log("after the wake: no picture of the screen since the Mac woke; starting capture again")
+        captureEnded(c, .silent)
+    }
+
     func watchDisplays() {
         guard displayObservers.isEmpty else { return }
         let ws = NSWorkspace.shared.notificationCenter
-        let woke: (Notification) -> Void = { [weak self] _ in self?.reviveCapture("the display woke") }
+        let woke: (Notification) -> Void = { [weak self] _ in self?.woke("the Mac woke") }
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             displayObservers.append((ws, ws.addObserver(forName: name, object: nil, queue: .main, using: woke)))
         }

@@ -66,6 +66,47 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    // MARK: - Is the brain still there?
+
+    public static let noAnswerAfterWake = "the brain did not answer after the Mac woke"
+
+    /// Replaceable in tests: a WebSocket ping, whose answer may come on any
+    /// queue, and something run later on the main queue.
+    lazy var ping: (@escaping (Error?) -> Void) -> Void = { [weak self] answer in
+        guard let task = self?.task else { return answer(URLError(.notConnectedToInternet)) }
+        task.sendPing(pongReceiveHandler: answer)
+    }
+    var later: (Double, @escaping () -> Void) -> Void = { gap, run in
+        DispatchQueue.main.asyncAfter(deadline: .now() + gap, execute: run)
+    }
+    private var checkTry = 0
+
+    /// Ask the brain to answer (a WebSocket ping). After a sleep the socket
+    /// can look open with nobody at the other end. No answer in `timeout`
+    /// seconds, or a failed ping: the connection is closed, so `onClose`
+    /// runs and the app reconnects. `done` (main queue): true when it answered.
+    /// Call on the main queue.
+    public func check(timeout: Double, done: @escaping (Bool) -> Void = { _ in }) {
+        guard task != nil else { return done(false) }
+        checkTry += 1
+        let this = checkTry
+        var settled = false
+        func settle(_ error: Error?) {
+            guard !settled, checkTry == this else { return }
+            settled = true
+            if let error {
+                let t = task
+                closed(error is TimedOut ? Self.noAnswerAfterWake : "\(Self.noAnswerAfterWake): \(error.localizedDescription)")
+                t?.cancel(with: .goingAway, reason: nil)
+            }
+            done(error == nil)
+        }
+        ping { error in DispatchQueue.main.async { settle(error) } }
+        later(timeout) { settle(TimedOut()) }
+    }
+
+    private struct TimedOut: Error {}
+
     func closed(_ why: String) {
         guard isOpen || task != nil else { return }
         isOpen = false

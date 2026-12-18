@@ -473,6 +473,7 @@ public final class ClientSession {
     }
     var recovery = CaptureRecovery()
     var captureTry = 0  // a retry that waited past a newer one does nothing
+    var wakeTry = 0  // only the newest wake's check acts
     /// The user stopped sharing in macOS's own menu: only a new session shares again.
     var sharingTurnedOff = false
     var displayObservers: [(NotificationCenter, NSObjectProtocol)] = []
