@@ -61,6 +61,28 @@ on one side and not here fails the tests.
 - A client without UI denies every `confirm.request`.
 - The brain listens on loopback only unless the user opts into a remote brain.
 
+## Talking to a running task
+
+Push to talk and `input.text.append` stay open while a task runs. The brain
+sorts what it hears with fixed rules, no model call (`src/freefall/steer.py`):
+
+- A stop word stops, as when nothing runs.
+- Exactly a short yes or no (yes, go ahead, do it; no, do not) answers the
+  approval that was open when the user began: for push to talk, when its
+  first audio arrived; for text, when it arrived. An approval that opened
+  after that, or one shown for under 0.3 s, is never answered by it. Only
+  filler ("maybe", "yes no") leaves the approval open.
+- A request that starts with also, and then, after that, `next,` or when you
+  are done joins the task list (`task.updated` state `queued`) and runs after
+  the task. A stop drops it.
+- Anything else corrects the running task. Lines of the old plan that have
+  not run never run (an approval one waits for closes unanswered), lines that
+  ran stay done, and the planner plans again from the newest frame.
+
+The brain says it heard with `computer.label.updated` `detail` ("Changing
+course", "Will do that next", "Say yes or no"). A client keeps the user's
+talk keys and typing in its own window from counting as taking over.
+
 ## Saved routines
 
 A client that owns local routines advertises `routines` in `session.create`.

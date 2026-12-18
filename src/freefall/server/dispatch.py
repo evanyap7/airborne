@@ -189,16 +189,24 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
-        approved = await s.request(
-            key,
-            "confirm.request",
-            CONFIRM_WAIT_S,
-            confirm_id=key,
-            cmd_id=s.cmd_id,
-            summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
-            countdown_s=CONFIRM_WAIT_S,
-        )
-        await s.label("Working")
+        # Open from now: a yes the user says or types answers it only when
+        # it was open as they began (Session.steer, APPROVAL_SEEN_S).
+        s.approval = (key, s.clock.now())
+        try:
+            approved = await s.request(
+                key,
+                "confirm.request",
+                CONFIRM_WAIT_S,
+                confirm_id=key,
+                cmd_id=s.cmd_id,
+                summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
+                countdown_s=CONFIRM_WAIT_S,
+            )
+        finally:
+            if s.approval is not None and s.approval[0] == key:
+                s.approval = None
+        if s.status == "Waiting for you":
+            await s.label("Working")  # a correction that closed it already said so ("Changing course")
         return None if approved is None else approved is True  # None: nobody answered
 
     async def look(self, cmd, v):

@@ -37,6 +37,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
+from ..steer import answer, classify
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
@@ -264,6 +265,10 @@ LIVE_TOOL_STOP_WAIT_S = 2.0
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
 
+# A spoken or typed yes answers only an approval the user could see when they
+# began: open this long before then. One that opened later is never answered.
+APPROVAL_SEEN_S = 0.3
+
 
 class Session:
     def __init__(self, cfg, ws=None, task_ids=None):
@@ -315,6 +320,7 @@ class Session:
         # Unlike held, Paused and Listening keep it: the terminal keeps the line.
         self.typed_line = TypedLine()
         self.status = "Listening"
+        self.status_detail = None  # a few words under the label ("Changing course")
         self.fresh_after = None
         self.capture = None
         self.transcription = None
@@ -395,6 +401,17 @@ class Session:
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
+        # (confirm id, brain time it opened) while an approval waits for the
+        # user (WireGate.ask), and the one that was open when the push to
+        # talk now recording began: a spoken yes answers only that one.
+        self.approval: tuple[str, float] | None = None
+        self.talk_approval: str | None = None
+        self.heard_approval: str | None = None  # the last recording's, for the app's on-device transcript
+        # Requests said while a task ran ("and then open Mail"), oldest first:
+        # task ids that start, one by one, after it ends. A stop drops them.
+        self.queued: list[int] = []
+        self.follows: dict[int, int] = {}  # queued task id -> the task it was said during
+        self.draining = None
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
             from ..telemetry import Telemetry
@@ -432,12 +449,19 @@ class Session:
             self.media_seq += 1
             await self.ws.send(HEADER.pack(kind, self.clock.now(), self.media_seq) + payload)
 
-    async def label(self, value):
+    async def label(self, value, detail=None):
+        """`detail`: a few words the app shows on its pill instead of the
+        label ("Changing course"); the next label without one clears them."""
         if value in ("Paused", "Listening"):
             self.held.clear()
-        if value != self.status:
-            self.status = value
-            await self.emit("computer.label.updated", label=value)
+        if value != self.status or detail != self.status_detail:
+            self.status, self.status_detail = value, detail
+            await self.emit("computer.label.updated", label=value, **({"detail": detail} if detail else {}))
+
+    async def notice(self, detail):
+        """A few words on the pill under the label as it is: never another
+        label, which would close an approval the user is answering."""
+        await self.label(self.status, detail=detail)
 
     async def request(self, key, kind, timeout, **data):
         future = self.pending[key] = asyncio.get_running_loop().create_future()
@@ -557,6 +581,10 @@ class Session:
                 raise ValueError("invalid PCM16")
             if self.audio_overflow:
                 return  # past the cap: dropped until input.audio.end, which says so
+            if not self.audio:
+                # The first sound of this push to talk: the approval the user
+                # could see when they began, the only one their yes may answer.
+                self.talk_approval = self.open_approval()
             if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
                 # Not an invalid event: the user just talked long. Nothing of
                 # this recording is transcribed or sent anywhere.
@@ -665,9 +693,10 @@ class Session:
         """A transcript the app made on device after this brain could not
         transcribe the recording: the same path as this brain's own (noise
         tags dropped, a stop word stops, anything else is the user's task)."""
-        await self.listen(b"", transcript=text)
+        await self.listen(b"", transcript=text, asked=self.heard_approval)
 
-    async def listen(self, pcm, early=None, transcript: str | None = None):
+    async def listen(self, pcm, early=None, transcript: str | None = None, asked: str | None = None):
+        """`asked`: the approval open when this recording began (talk_approval)."""
         try:
             failure = None
             text = transcript
@@ -693,7 +722,10 @@ class Session:
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
                 return
-            if not self.guard_tripped():
+            if self.turn_busy():
+                failure = "Speech recognized. Busy, try again."
+                await self.steer(text, asked=asked)  # an answer, a next request or a correction
+            elif not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
@@ -808,7 +840,9 @@ class Session:
                 # were released (instant commands).
                 self.request_pointer = _point(d.get("pointer"))
                 early, self.early = self.early, None
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early))
+                asked, self.talk_approval = self.talk_approval, None
+                self.heard_approval = asked
+                self.transcription = asyncio.create_task(self.listen(bytes(self.audio), early, asked=asked))
                 self.audio.clear()
             case "input.text.append":
                 replay = d.get("replay", False)
@@ -827,6 +861,11 @@ class Session:
                     # brain could not transcribe (`speech_fallback`): handled
                     # as speech, with the pointer from its input.audio.end.
                     await self.heard(d["text"])
+                elif not replay and not required and self.turn_busy():
+                    # Typed while a task runs: an answer, a next request or a
+                    # correction, like speech. Its yes answers only the
+                    # approval the user could see when it arrived.
+                    await self.steer(d["text"], asked=self.open_approval())
                 else:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
@@ -902,7 +941,7 @@ class Session:
                 if not self.tasks.get(key):
                     raise ValueError("unknown task")
                 if self.current == key or (event["type"] == "task.activate" and self.job and not self.job.done()):
-                    await self.stop()
+                    await self.stop(keep_queue=event["type"] == "task.activate")
                 if event["type"] == "task.activate":
                     # Re-activation keeps the task's origin: a model-added task stays "model".
                     await self.start(self.tasks.get(key).title, key=key, user=key in self.user_tasks)
@@ -1117,6 +1156,133 @@ class Session:
         if self.turn_busy():
             raise ValueError("busy, stop the active task first")
 
+    def open_approval(self):
+        """The confirm id of the approval the user can see now: open for at
+        least APPROVAL_SEEN_S. None when none is, or it only just opened."""
+        if self.approval is not None and self.clock.now() - self.approval[1] >= APPROVAL_SEEN_S:
+            return self.approval[0]
+        return None
+
+    async def steer(self, text, asked=None, *, user=True):
+        """Speech or typed text that came while the turn is busy (steer.py):
+
+        - a stop word stops, as always;
+        - exactly a short yes or no answers the approval open now, only when
+          it is `asked`, the one the user could see when they began. An
+          approval that opened after that, or an unclear answer, stays open;
+        - a new request ("and then ...") joins the task list and runs after
+          the task that runs now;
+        - anything else corrects the running task: its old plan is dropped
+          (an approval it waits for closes unanswered) and the planner plans
+          again from the screen (Brain.steer).
+
+        Something other than a task (a Live action, an MCP act, an Insert,
+        a stop under way) takes only a stop or an answer; the rest is refused
+        as busy, as before. `user=False` (the control socket): never an answer."""
+        text = " ".join(str(text).split())
+        if not text:
+            raise ValueError("empty task")
+        if not user and answer(text) is not None:
+            raise ValueError("approvals are answered in the app")
+        now = self.approval[0] if self.approval is not None else None
+        heard = classify(text, approval_open=user and (now is not None or asked is not None))
+        if heard.kind == "stop":
+            await self.stop()
+            return dict(heard="stop")
+        if heard.kind in ("yes", "no"):
+            if now is not None and now == asked:
+                log(f"approval answered by the user's words: {heard.kind}")
+                self.resolve(now, heard.kind == "yes")
+                return dict(heard=heard.kind)
+            if now is None:
+                return dict(heard="late")  # its approval closed meanwhile: nothing to answer
+            # This approval opened after the user began: never answered by it.
+            await self.notice("Say yes or no again")
+            return dict(heard="unclear")
+        if heard.kind == "unclear":
+            await self.notice("Say yes or no")
+            return dict(heard="unclear")
+        if self.guard_tripped():
+            raise ValueError("capture stopped")
+        task = self.current is not None and self.job is not None and not self.job.done() and not self.stopping
+        if not task:
+            self.idle()  # a Live action, an MCP act, an Insert or a stop: busy, as before
+        b = self.planning
+        if heard.kind == "next" or b is None or isinstance(b.provider, NoModel):
+            # A request of its own, or a change to an instant command or a
+            # replayed routine, which plan nothing: it runs after this task.
+            return await self.queue(heard.text, user=user)
+        if self.approval is not None:
+            # Its line is from the old plan: the approval closes unanswered
+            # and the line is dropped with the rest of that plan.
+            self.resolve(self.approval[0], None)
+        b.steer(heard.text)
+        if self.telemetry:
+            self.telemetry.event("steer", task_id=self.current)
+        await self.label("Thinking", detail="Changing course")
+        return dict(heard="correct", task_id=self.current)
+
+    async def queue(self, text, *, user=True):
+        """A request that runs after the task that runs now (`steer`)."""
+        t = self.tasks.add(text[:2000])  # queued behind the active task
+        if user:
+            self.user_tasks.add(t.id)
+        if self.current is not None:
+            self.follows[t.id] = self.current
+        self.queued.append(t.id)
+        await self.publish_tasks()
+        await self.notice("Will do that next")
+        return dict(self.describe(t), heard="next")
+
+    def follow_up(self, b, t):
+        """Corrections no turn of `b` planned on (the task ended first): they
+        run next, as a task of their own, before anything queued."""
+        left = b.unplanned() if b is not None and hasattr(b, "unplanned") else []
+        if not left or self.guard_tripped():
+            return
+        f = self.tasks.add("; ".join(left)[:2000])
+        if t.id in self.user_tasks:
+            self.user_tasks.add(f.id)
+        self.follows[f.id] = t.id
+        self.queued.insert(0, f.id)
+
+    def start_queued(self):
+        """After a task ends: start the next queued request once it has.
+        Not after a stop (it drops them) or an approval nobody answered
+        (the user is away: they stay in the list)."""
+        if self.queued and not self.paused and not self.guard_tripped():
+            self.draining = asyncio.create_task(self._next_queued(asyncio.current_task()))
+
+    async def _next_queued(self, after):
+        if after is not None:
+            await asyncio.wait([after])
+        while self.queued and not self.turn_busy() and not self.paused:
+            key = self.queued.pop(0)
+            t = self.tasks.get(key)
+            if t is None or t.status != "queued":
+                continue  # dismissed or finished from the list meanwhile
+            try:
+                await self.start(t.title, key=key, user=key in self.user_tasks)
+                return
+            except Exception as exc:
+                message = f"Task did not start: {error_text(exc)}"[:300]
+                self.stopped.add(key)
+                self.tasks.note(message, key)
+                self.tasks.done(key)
+                await self.emit("error", code="task", message=message)
+                await self.publish_tasks()
+
+    def follow_hint(self, key):
+        """For a queued task: the task it was said during and how that ended,
+        fenced like the earlier tasks (its result is a model's summary)."""
+        before = self.follows.pop(key, None)
+        t = self.tasks.get(before) if before is not None else None
+        if t is None:
+            return None
+        notes = self.tasks.notes(t.id, limit=1)
+        hint = history_hint([(t.title, notes[-1] if notes else "ended", t.id in self.user_tasks)])
+        return "The user asked for this while the task before it ran; it runs now that it ended. " + hint
+
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""
         from ..cli import _key_vendor
@@ -1180,6 +1346,11 @@ class Session:
             )
             b.hints.append(hint)
             b.private_hints.append(hint)  # may quote typed text: never in the run log
+        if key is not None and key in self.queued:
+            self.queued.remove(key)
+        if key is not None and (hint := self.follow_hint(key)):
+            b.hints.append(hint)
+            b.private_hints.append(hint)  # quotes requests and a model's summary: never in the run log
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1278,12 +1449,13 @@ class Session:
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
                 seen = True
-                try:
-                    await self.fresh(allow_held=True)
-                except NoFreshFrame:
-                    seen = False
+                # Set before the first wait: a correction said now is planned on.
                 self.planning = b
                 try:
+                    try:
+                        await self.fresh(allow_held=True)
+                    except NoFreshFrame:
+                        seen = False
                     if routine is None and not seen:
                         result = await self.without_screen(b, t.title)
                     elif not seen:
@@ -1359,8 +1531,10 @@ class Session:
             await self.task_crashed(t, exc)
         self.tasks.done(t.id)
         self.current = None
+        self.follow_up(b, t)
         await self.publish_tasks(t.id, candidate)
         await self.label("Listening")
+        self.start_queued()
 
     async def without_screen(self, b, text):
         """No picture newer than the request came: answer it if it needs none."""
@@ -1482,6 +1656,7 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+        self.start_queued()
 
     def opens_nothing(self, intent, failed):
         """What to tell the planner when the client could not open the app or
@@ -1759,8 +1934,16 @@ class Session:
         self.job = asyncio.create_task(run())
         return self.job
 
-    async def stop(self, notify=True):
+    async def stop(self, notify=True, keep_queue=False):
+        """`keep_queue`: requests said to run next stay (a task the user
+        picked from the list starts now); any other stop drops them."""
         self.stopping = True
+        if not keep_queue:
+            for key in self.queued:
+                self.stopped.add(key)
+                self.tasks.done(key)
+            self.queued.clear()
+            self.follows.clear()
         try:
             cancelled = []
             tools = []
@@ -1771,7 +1954,7 @@ class Session:
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job):
+            for job in (self.transcription, self.job, self.draining):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)
@@ -1866,6 +2049,12 @@ class Session:
             case "stop":
                 await self.stop()
                 return dict(stopped=True)
+            case "steer":
+                # Words for the running task, as if the user said them (the
+                # scorecard's mid-task corrections). Never an approval.
+                if not self.turn_busy():
+                    raise ValueError("no task is running")
+                return await self.steer(args["text"], user=False)
             case "run_task":
                 args.pop("user", None)
                 # The caller names where frames go only within what the user
