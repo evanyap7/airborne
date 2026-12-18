@@ -95,4 +95,41 @@ import Testing
         #expect(json.contains(#""n":1"#) && json.contains(#""frame_seq":9"#) && !json.contains("enabled") && !json.contains("unchanged"))
         #expect(Freefall.capabilities.contains("ax.elements"))
     }
+
+    func placed(_ f: [Double], ref: Int) -> ElementEntry<Int> {
+        ElementEntry(info: AXElementInfo(role: "AXButton", title: "t\(ref)", x: Int(f[0]), y: Int(f[1]), w: Int(f[2]), h: Int(f[3])),
+                     actionable: true, snapshot: snap(name: "t\(ref)", f: f), ref: ref)
+    }
+
+    /// Whole-screen sharing lists the app in front. Only what its own window
+    /// shows may be listed: the picture does not show the rest.
+    @Test func elementsBehindAnotherAppsWindowAreNotListed() {
+        // Front to back: another app's panel, the app's front window, a note
+        // window of another app, and the app's second window behind that.
+        let stack = [
+            StackedWindow(x: 300, y: 0, w: 100, h: 100, isTarget: false, owner: "Panel"),
+            StackedWindow(x: 0, y: 0, w: 400, h: 300, isTarget: true),
+            StackedWindow(x: 500, y: 0, w: 300, h: 300, isTarget: false, owner: "Notes"),
+            StackedWindow(x: 450, y: 0, w: 400, h: 400, isTarget: true),
+        ]
+        let items = [
+            placed([10, 20, 60, 24], ref: 1),  // on the front window
+            placed([320, 20, 60, 24], ref: 2),  // under the panel
+            placed([520, 20, 60, 24], ref: 3),  // second window, under the note window
+            placed([460, 350, 60, 24], ref: 4),  // second window, where it shows
+            placed([900, 20, 60, 24], ref: 5),  // under no window at all
+        ]
+        #expect(ElementOrdering.shown(items, stack: stack).map(\.ref) == [1, 4])
+        #expect(ElementOrdering.shown(items, stack: []).isEmpty)  // no window list: nothing is known to show
+    }
+
+    /// The centre decides, as it does for the click that would follow.
+    @Test func anElementIsShownWhenItsCentreIs() {
+        let stack = [
+            StackedWindow(x: 100, y: 0, w: 100, h: 100, isTarget: false),
+            StackedWindow(x: 0, y: 0, w: 400, h: 300, isTarget: true),
+        ]
+        #expect(ElementOrdering.shown([placed([60, 20, 60, 24], ref: 1)], stack: stack).map(\.ref) == [1])  // centre 90: clear
+        #expect(ElementOrdering.shown([placed([80, 20, 60, 24], ref: 2)], stack: stack).isEmpty)  // centre 110: covered
+    }
 }

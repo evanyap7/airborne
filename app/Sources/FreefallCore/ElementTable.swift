@@ -87,6 +87,23 @@ public enum ElementOrdering {
         return (out, items.count > out.count)
     }
 
+    /// The entries the app's own window shows, for a client that shares the
+    /// whole screen and lists the app in front: the frontmost window under
+    /// an element's centre is the app's own (`stack`: every window that can
+    /// take a click, front to back, Quartz global points, `isTarget` for the
+    /// app's). An element behind another app's window, a floating panel, the
+    /// Dock or a banner is dropped, and so is one no window covers, so the
+    /// table never names what the screenshot does not show.
+    public static func shown<Ref>(_ items: [ElementEntry<Ref>], stack: [StackedWindow]) -> [ElementEntry<Ref>] {
+        items.filter { isShown($0.snapshot, stack: stack) }
+    }
+
+    /// One element: the frontmost window under its centre is the app's own.
+    public static func isShown(_ element: ElementSnapshot, stack: [StackedWindow]) -> Bool {
+        guard let c = element.center else { return false }
+        return stack.first(where: { $0.contains(c.x, c.y) })?.isTarget == true
+    }
+
     /// Same elements, same names, same rects: the brain's table still holds.
     public static func sameTable<Ref>(_ a: [ElementEntry<Ref>], _ b: [ElementEntry<Ref>]) -> Bool {
         a.count == b.count && zip(a, b).allSatisfy { $0.info == $1.info }
