@@ -147,3 +147,31 @@ def test_a_test_never_counts_in_the_real_data_folder():
 
     real = Path(Config().data_dir).expanduser().resolve()
     assert Session(Config()).spend_tally.path.parent.resolve() != real
+
+
+def test_a_task_stopped_part_way_still_counts_the_turns_it_ran(monkeypatch, tmp_path):
+    # Stop lands in the second turn: the first turn's tokens were reported and
+    # count. A turn cut off before its provider reported usage has no counts
+    # to price (the outcome log does not have them either).
+    as_brain_host(monkeypatch, "macos")
+    planner(monkeypatch, [(["wait 10"], (4100, 160, None, None)), (["wait 10"], (300, 45, None, None))])
+
+    async def main():
+        async with client("dry-run", platform="macos") as (ws, s):
+            s.cfg.provider = HAIKU
+            s.spend_tally = SpendTally(tmp_path / "spend.json", today=lambda: "2026-12-19")
+            await send(ws, "input.text.append", text="find my page")
+            seen = 0
+            async with asyncio.timeout(5):
+                while seen < 2:
+                    event = json.loads(await ws.recv())
+                    if event["type"] == "computer.commands":
+                        seen += 1
+                        if seen == 1:
+                            await ack(ws, event["data"]["cmds"][0])
+            await send(ws, "computer.input.nack", scope="user-input", cmd_ids=[])  # Esc twice
+            return await finished(ws)
+
+    stopped = asyncio.run(main())
+    assert stopped["state"] == "stopped" and stopped["cost"]["tokens_in"] == 4100
+    assert stopped["today"] == dict(usd=pytest.approx((4100 * 0.10 + 160 * 0.50) / 1e6), tasks=1, unpriced_tokens=0)
