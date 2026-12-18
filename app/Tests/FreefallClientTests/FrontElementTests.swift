@@ -24,7 +24,9 @@ import Testing
     @Test func theSessionOffersTheListOnlyForTheWholeScreenWithTheSwitchOn() {
         let name = "ax.elements.front"
         var cfg = SessionConfig()
-        #expect(cfg.frontElements)  // on unless turned off in Settings
+        #expect(!cfg.frontElements)  // off unless turned on in Settings
+        #expect(!ClientSession(config: cfg).capabilities.contains(name))
+        cfg.frontElements = true
         let on = ClientSession(config: cfg)
         #expect(on.capabilities.contains(name) && on.executor.frontElements && on.simulation.frontElements)
         cfg.frontElements = false

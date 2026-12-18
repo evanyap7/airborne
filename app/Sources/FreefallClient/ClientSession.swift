@@ -31,8 +31,10 @@ public struct SessionConfig {
     /// Sharing the whole screen with no app chosen: also send the buttons and
     /// fields of the app in front (names and places, never a password
     /// field), so the model can press one by its number instead of guessing
-    /// where it is. Only what that app's own window shows is listed.
-    public var frontElements = true
+    /// where it is. Only what that app's own window shows is listed. Off
+    /// unless the person turns it on (Settings > Privacy): in a first
+    /// measured run the list stopped more requests than it helped.
+    public var frontElements = false
     /// The list of the app in front is sent: whole screen, no app chosen.
     public var sharesFrontElements: Bool { frontElements && targetApp == nil && captureMode == .screen }
     /// Without an overlay (freefall-client), confirmations are answered by this policy.

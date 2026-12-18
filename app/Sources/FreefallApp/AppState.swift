@@ -194,7 +194,7 @@ final class AppState: ObservableObject {
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
     /// Whole screen shared: also send the buttons and fields of the app in
-    /// front (`SessionConfig.frontElements`). On unless turned off.
+    /// front (`SessionConfig.frontElements`). Off unless turned on.
     @Published var frontElements: Bool {
         didSet {
             defaults.set(frontElements, forKey: "frontElements")
@@ -507,7 +507,7 @@ final class AppState: ObservableObject {
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
-        frontElements = d.object(forKey: "frontElements") as? Bool ?? true
+        frontElements = d.object(forKey: "frontElements") as? Bool ?? false
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
