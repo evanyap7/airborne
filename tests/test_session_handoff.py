@@ -3,6 +3,7 @@
 folder: never the real claude or codex tools."""
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -434,3 +435,54 @@ def test_using_the_mac_while_the_agent_works_is_not_a_takeover_but_esc_twice_sto
 
     asyncio.run(run())
     assert gone(int(child_file.read_text()))
+
+
+BRAIN = """
+import asyncio, sys
+from freefall import handoff
+asyncio.run(handoff.run([sys.argv[1]], sys.argv[2], {{"PATH": "/usr/bin:/bin"}}, 120))
+"""
+
+HANGING_AGENT = """#!{python}
+import os, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+with open({pids!r} + ".tmp", "w") as f:
+    f.write(f"{{os.getpid()}} {{child.pid}}")
+os.rename({pids!r} + ".tmp", {pids!r})
+time.sleep(120)
+"""
+
+
+def test_the_agent_ends_when_the_brain_is_sent_sigterm(tmp_path):
+    # The app stops its brain with SIGTERM (Quit, or a restart for new
+    # settings). The agent runs in its own process group, so it must be ended
+    # on the way out, or it keeps changing files with no time limit.
+    import signal
+    import subprocess
+
+    pids = tmp_path / "agent.pids"
+    exe = tmp_path / "hanging-agent"
+    exe.write_text(HANGING_AGENT.format(python=sys.executable, pids=str(pids)))
+    exe.chmod(0o755)
+    brain_py = tmp_path / "brain.py"
+    brain_py.write_text(BRAIN.format())
+    src = str(Path(handoff.__file__).resolve().parent.parent)
+    env = {**os.environ, "PYTHONPATH": src}
+    brain = subprocess.Popen([sys.executable, str(brain_py), str(exe), str(tmp_path)], env=env)
+    try:
+        deadline = time.monotonic() + 20
+        while not pids.exists() and time.monotonic() < deadline and brain.poll() is None:
+            time.sleep(0.05)
+        assert pids.exists(), "the fake agent never started"
+        agent, child = (int(p) for p in pids.read_text().split())
+        brain.send_signal(signal.SIGTERM)
+        brain.wait(10)
+        assert brain.returncode == -signal.SIGTERM  # still ends as SIGTERM always did
+        assert gone(agent) and gone(child), "the agent and its child must end with the brain"
+    finally:
+        if brain.poll() is None:
+            brain.kill()
+        if pids.exists():
+            for pid in (int(p) for p in pids.read_text().split()):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)

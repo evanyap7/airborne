@@ -35,6 +35,7 @@ import os
 import re
 import signal
 import sys
+import threading
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -478,6 +479,24 @@ def _end_all() -> None:
         _signal_group(pid, signal.SIGKILL)
 
 
+def _end_all_then_die(signum, _frame) -> None:
+    _end_all()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+def _end_all_on_sigterm() -> None:
+    """The app stops its brain with SIGTERM (Quit, or a restart for new
+    settings), and by default that skips atexit. The agent has its own
+    process group, so it would keep working with no time limit: end it first,
+    then die of SIGTERM as before. Only while nobody else handles SIGTERM."""
+    if sys.platform == "win32" or threading.current_thread() is not threading.main_thread():
+        return
+    with suppress(ValueError, OSError):
+        if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+            signal.signal(signal.SIGTERM, _end_all_then_die)
+
+
 async def _read(stream, limit: int = READ_BYTES) -> bytes:
     kept = bytearray()
     while chunk := await stream.read(65536):
@@ -516,6 +535,7 @@ async def run(argv: list[str], cwd: str, env: dict[str, str], timeout_s: float) 
     """Run the agent with no shell, in its own process group, with nothing on
     stdin. Raises TimeoutError past `timeout_s`; a cancel (stop) ends it too.
     Either way the agent and its children are ended before this returns."""
+    _end_all_on_sigterm()
     proc = await asyncio.create_subprocess_exec(
         *argv,
         cwd=cwd,
