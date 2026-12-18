@@ -116,7 +116,7 @@ class Refusal(ValueError):
 _AGENT = r"(?:claude[\s-]*code|the\s+coding\s+agent|codex)"
 _TRIGGER = re.compile(
     r"^\s*(?:(?:hey|ok|okay)\s+airborne\W+)?(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
-    rf"(?:(?:ask|tell|get)\s+{_AGENT}\s+to|have\s+{_AGENT})(?=\W|$)[\s,:]*(?P<task>.*?)\s*$",
+    rf"(?:(?:ask|tell|get)\s+{_AGENT}\s+to|have\s+{_AGENT})(?=[\s,:]|$)[\s,:]*(?P<task>.*?)\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 

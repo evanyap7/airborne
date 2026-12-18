@@ -58,6 +58,7 @@ def test_only_explicit_phrasings_hand_work_over(text, task):
         "scroll down",
         "search for ask claude code to fix tests",
         "I want to ask Claude Code to fix it",  # not at the start: a normal request
+        "have Claude Code's window go full screen",  # about the app, not work for it
         "",
     ],
 )
