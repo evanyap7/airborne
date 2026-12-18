@@ -1,0 +1,26 @@
+{
+  "about": "What one model turn costs, in US dollars per million tokens: in (read at full price), out, cache_read (served by the provider's cache) and cache_write (stored in it, 5-minute cache). A model missing here has no known price: the app shows its token counts, never a guessed figure. Keys are model ids without the service ('anthropic:', 'openrouter:anthropic/'), with dots written as dashes. 'long' is the price when one turn's prompt is longer than 'over' tokens. Read by src/freefall/pricing.py, the only reader.",
+  "updated": "2026-12-19",
+  "sources": {
+    "claude": "Anthropic API list prices (cached 2026-11-03); cache reads as listed or 0.1x input, 5-minute cache writes 1.25x input",
+    "other": "research/08-pricing.md, paid tier, 2026-12-14 (the planner rows of src/freefall/live/base.py)"
+  },
+  "models": {
+    "claude-opus-5-5": {"in": 4.00, "out": 20.00, "cache_read": 0.20, "cache_write": 5.00},
+    "claude-opus-5": {"in": 5.00, "out": 25.00, "cache_read": 0.50, "cache_write": 6.25},
+    "claude-opus-4-8": {"in": 5.00, "out": 25.00, "cache_read": 0.50, "cache_write": 6.25},
+    "claude-opus-4-7": {"in": 5.00, "out": 25.00, "cache_read": 0.50, "cache_write": 6.25},
+    "claude-opus-4-6": {"in": 5.00, "out": 25.00, "cache_read": 0.50, "cache_write": 6.25},
+    "claude-sonnet-5-5": {"in": 2.00, "out": 10.00, "cache_read": 0.10, "cache_write": 2.50},
+    "claude-sonnet-5": {"in": 2.00, "out": 10.00, "cache_read": 0.20, "cache_write": 2.50},
+    "claude-sonnet-4-6": {"in": 3.00, "out": 15.00, "cache_read": 0.30, "cache_write": 3.75},
+    "claude-haiku-5-5": {
+      "in": 0.10, "out": 0.50, "cache_read": 0.01, "cache_write": 0.125,
+      "long": {"over": 100000, "in": 0.50, "out": 2.50, "cache_read": 0.05, "cache_write": 0.625}
+    },
+    "claude-haiku-4-5": {"in": 1.00, "out": 5.00, "cache_read": 0.10, "cache_write": 1.25},
+    "gpt-6-luna": {"in": 0.10, "out": 0.50},
+    "gemini-3-5-flash-lite": {"in": 0.30, "out": 2.50},
+    "gemini-3-1-flash-lite": {"in": 0.25, "out": 1.50}
+  }
+}
