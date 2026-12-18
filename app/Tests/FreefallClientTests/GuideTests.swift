@@ -9,6 +9,7 @@ final class FakeSpeech: SpeechEngine {
     let name = "fake"
     var spoken: [String] = []
     var stops = 0
+    var onAudioStart: ((String, String) -> Void)?
     func speak(_ text: String) { spoken.append(text) }
     func stop() { stops += 1 }
 }

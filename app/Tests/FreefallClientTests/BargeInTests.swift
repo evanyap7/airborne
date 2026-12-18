@@ -174,3 +174,69 @@ final class FakeSynth: SpeechSynthesizing {
         #expect(fake.spoken.count == 1)
     }
 }
+
+/// Each engine says when a line's first audio starts, and the session logs
+/// how long that took from the line arriving. No sound: fake players.
+@Suite struct FirstAudioTimingTests {
+    typealias Box = GuideTests.Box
+
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 2) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test func theOnDeviceVoiceReportsWhenALineStarts() {
+        let synth = FakeSynth()
+        let tts = SystemSpeech(synth: synth)
+        var starts: [String] = []
+        tts.onAudioStart = { line, engine in starts.append("\(engine): \(line)") }
+        tts.speak("  Hello there.  ")
+        // AVSpeechSynthesizer calls its delegate when the utterance starts.
+        synth.delegate?.speechSynthesizer?(AVSpeechSynthesizer(), didStart: AVSpeechUtterance(string: "Hello there."))
+        #expect(starts == ["system: Hello there."])
+    }
+
+    @Test func voiceStudioReportsTheFirstChunkOfEachLineOnce() async {
+        let sink = FakeSink()
+        let chunk = Data(repeating: 1, count: 4_800)
+        let starts = Box<[String]>([])
+        let tts = OpenAISpeech.voiceStudio(voice: SpeechSettings.voiceStudioDefaultVoice, sink: sink, fetch: { _ in
+            AsyncThrowingStream { c in c.yield(chunk); c.yield(chunk); c.finish() }
+        })
+        tts.onAudioStart = { line, engine in starts.value.append("\(engine): \(line)") }
+        tts.speak("One.")
+        tts.speak("Two.")
+        await waitUntil { sink.chunks.count == 4 }
+        #expect(starts.value == ["voicestudio: One.", "voicestudio: Two."])
+    }
+
+    @Test func aFallbackLineIsReportedByTheMacVoice() async {
+        let fallback = FakeSpeech()
+        let tts = OpenAISpeech.voiceStudio(voice: "demo0001", sink: FakeSink(), fallback: fallback,
+                                           fetch: { _ in AsyncThrowingStream { $0.finish(throwing: URLError(.timedOut)) } })
+        let starts = Box<[String]>([])
+        tts.onAudioStart = { line, engine in starts.value.append("\(engine): \(line)") }
+        #expect(fallback.onAudioStart != nil)  // handed down, so the Mac voice's start is timed too
+        fallback.onAudioStart?("hello", "fake")
+        #expect(starts.value == ["fake: hello"])
+    }
+
+    @MainActor @Test func theSessionLogsTheTimeFromTheLineToItsFirstAudio() {
+        let s = ClientSession(config: SessionConfig())
+        let clock = Box<TimeInterval>(50)
+        s.voiceLatency = VoiceLatency(now: { clock.value })
+        let fake = FakeSpeech()
+        s.speaker = fake
+        var logs: [String] = []
+        s.events.log = { logs.append($0) }
+        s.handle(Envelope(type: EventType.say, ts: 0, data: ["text": .string("Done. It is saved.")]))
+        clock.value += 0.35
+        fake.onAudioStart?("Done.", "fake")
+        #expect(logs.last == "voice: first audio 0.35 s after the reply (fake); 1 of the last 1 within 1 s")
+        // A line the user talked over is never timed.
+        s.handle(Envelope(type: EventType.say, ts: 0, data: ["text": .string("Second answer.")]))
+        s.stopSpeaking()
+        fake.onAudioStart?("Second answer.", "fake")
+        #expect(logs.filter { $0.hasPrefix("voice: first audio") }.count == 1)
+    }
+}

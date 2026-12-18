@@ -236,7 +236,21 @@ public final class ClientSession {
     var mayTalk: Bool { brainVerified || config.ownerToken == nil }
 
     /// Speaks `say` lines; nil = silent. Replaceable (tests use a fake).
-    public var speaker: SpeechEngine?
+    public var speaker: SpeechEngine? {
+        didSet {
+            speaker?.onAudioStart = { [weak self] line, engine in self?.audioStarted(line, engine) }
+        }
+    }
+    /// From a `say` line arriving to its first audio (replaceable in tests).
+    var voiceLatency = VoiceLatency()
+
+    /// A line's first audio started (on the engine's thread): log how long
+    /// it took, with the count over the last 10 against the 1 s goal.
+    func audioStarted(_ line: String, _ engine: String) {
+        guard let seconds = voiceLatency.started(line) else { return }
+        let report = voiceLatency.report(seconds, engine: engine)
+        if Thread.isMainThread { events.log(report) } else { DispatchQueue.main.async { [weak self] in self?.events.log(report) } }
+    }
 
     /// For a drawing at a point: the window under it (the drawing follows it)
     /// and the password fields of the app to check (frames only). Tests
@@ -296,7 +310,10 @@ public final class ClientSession {
     /// Silence now: the user started talking (the talk keys, the start of
     /// speech in Live mode, a typed request) or pressed Esc. Queued lines are
     /// dropped and a line still being fetched is cancelled.
-    public func stopSpeaking() { speaker?.stop() }
+    public func stopSpeaking() {
+        voiceLatency.cancel()
+        speaker?.stop()
+    }
 
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
@@ -1221,7 +1238,10 @@ public final class ClientSession {
     /// (SpokenLine: short, no code, paths or web addresses spelled out).
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped, let spoken = SpokenLine.of(text) { speaker?.speak(spoken) }
+        if live == nil, !stopped, let speaker, let spoken = SpokenLine.of(text) {
+            voiceLatency.arrived(spoken)
+            speaker.speak(spoken)
+        }
         events.say(text)
     }
 

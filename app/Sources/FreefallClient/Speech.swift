@@ -19,6 +19,9 @@ public protocol SpeechEngine: AnyObject {
     func speak(_ text: String)
     /// Stop now and drop everything queued.
     func stop()
+    /// A line's first audio started playing: (the line as `speak` got it
+    /// trimmed, the engine that played it). Once per line; nil = not asked.
+    var onAudioStart: ((_ line: String, _ engine: String) -> Void)? { get set }
 }
 
 /// What the user picked in Settings > Voice.
@@ -96,11 +99,22 @@ public protocol SpeechSynthesizing: AnyObject {
 
 extension AVSpeechSynthesizer: SpeechSynthesizing {}
 
+/// Tells `SystemSpeech` when an utterance starts (the synthesizer holds its
+/// delegate weakly, so `SystemSpeech` keeps this).
+final class UtteranceStarts: NSObject, AVSpeechSynthesizerDelegate {
+    var onStart: ((String) -> Void)?
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        onStart?(utterance.speechString)
+    }
+}
+
 public final class SystemSpeech: SpeechEngine {
     public let name = "system"
     let synth: SpeechSynthesizing
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
+    let starts = UtteranceStarts()
+    public var onAudioStart: ((String, String) -> Void)?
 
     /// `voice` nil ("Default"): the most natural voice installed for the
     /// user's language (`best`), else the system's own voice for it.
@@ -111,6 +125,11 @@ public final class SystemSpeech: SpeechEngine {
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
         let lo = Double(AVSpeechUtteranceMinimumSpeechRate), hi = Double(AVSpeechUtteranceMaximumSpeechRate)
         self.rate = Float(lo + (hi - lo) * min(1, max(0, rate)))
+        starts.onStart = { [weak self] line in
+            guard let self else { return }
+            self.onAudioStart?(line, self.name)
+        }
+        synth.delegate = starts
     }
 
     /// The utterance `speak` plays for a line; nil for a blank one.
@@ -236,6 +255,10 @@ public final class OpenAISpeech: SpeechEngine {
     let fallback: SpeechEngine?
     /// Plain-words errors (never the key), for the client log.
     public var onError: ((String) -> Void)?
+    /// Handed to the fallback too, so a line the Mac voice says is timed.
+    public var onAudioStart: ((String, String) -> Void)? {
+        didSet { fallback?.onAudioStart = onAudioStart }
+    }
 
     private let lock = NSLock()
     private var queue: [String] = []
@@ -359,14 +382,14 @@ public final class OpenAISpeech: SpeechEngine {
                     while pending.count >= Self.chunkBytes {
                         guard play(pending.prefix(Self.chunkBytes), gen) else { return }
                         pending.removeFirst(Self.chunkBytes)
-                        played = true
+                        if !played { played = true; onAudioStart?(text, name) }
                     }
                 }
                 guard current(gen) else { return }
                 let even = pending.count - pending.count % 2
                 if even > 0 {
                     guard play(pending.prefix(even), gen) else { return }
-                    played = true
+                    if !played { played = true; onAudioStart?(text, name) }
                 }
             } catch {
                 guard current(gen) else { return }
