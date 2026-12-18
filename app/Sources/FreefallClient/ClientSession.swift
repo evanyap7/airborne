@@ -1003,7 +1003,7 @@ public final class ClientSession {
         guard axTrusted() else { return }
         later(Self.focusSettles) { [weak self] in
             guard let self, self.lastRanCmd == cmd, self.inFlight == nil, self.mayTalk else { return }
-            let app = AXSearch.app(target: self.config.targetApp, bound: self.capturer?.bound), read = self.readFocus
+            let app = self.readableApp(self.config.targetApp, self.capturer?.bound), read = self.readFocus
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let f = read(app)
                 DispatchQueue.main.async {

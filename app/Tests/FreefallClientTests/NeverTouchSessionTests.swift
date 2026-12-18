@@ -79,4 +79,23 @@ import Testing
         let result = sent.value.first { $0.type == EventType.axResult }.flatMap { try? $0.payload(AXResult.self) }
         #expect(result?.app == nil && result?.elements.isEmpty == true)
     }
+
+    /// The focus read again after a click settles is not read either.
+    @Test @MainActor func theSettledFocusOfANeverTouchAppIsNeverRead() async {
+        let (s, _, _) = session()
+        let asked = Box<[NSRunningApplication?]>([]), waiting = Box<[() -> Void]>([])
+        s.readFocus = { app in
+            asked.value.append(app)
+            return nil
+        }
+        s.later = { _, run in waiting.value.append(run) }
+        let cmd = WireCommand(cmdID: "c_1", line: "click 10 10")
+        s.inFlight = cmd
+        s.finish(cmd, ExecOutcome(ok: true, via: "dry-run", postedAt: 0))
+        #expect(waiting.value.count == 1)
+        waiting.value.forEach { $0() }
+        for _ in 0..<200 where asked.value.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(!asked.value.isEmpty)
+        #expect(asked.value.allSatisfy { $0 == nil }, "\(asked.value)")
+    }
 }
