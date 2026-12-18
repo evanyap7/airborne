@@ -12,6 +12,8 @@ struct PopoverView: View {
     var maximumHeight: CGFloat?
     @ViewState private var activityHeight: CGFloat = 0
     @FocusState var askFocused: Bool
+    /// The name typed for the task offered as a routine.
+    @ViewState var routineName = ""
 
     /// The controller for the popover or the floating window. AppKit places
     /// the popover from the view's size when the controller is attached, so
@@ -74,6 +76,13 @@ struct PopoverView: View {
             if let t = state.current {
                 Divider().overlay(P.hairline)
                 now(t).padding(14)
+            }
+            if let offer = state.routineOffer {
+                Divider().overlay(P.hairline)
+                routineOfferCard(offer).padding(14)
+            } else if let note = state.routineNote {
+                Divider().overlay(P.hairline)
+                routineNotice(note).padding(.horizontal, 14).padding(.vertical, 10)
             }
             Divider().overlay(P.hairline)
             recent.padding(14)
@@ -279,6 +288,44 @@ struct PopoverView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+    }
+
+    /// The task that just finished can be done again without the model:
+    /// name it to save it (or say "save that as ...").
+    func routineOfferCard(_ offer: RoutineOffer) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionHeader(text: "Save as routine",
+                          trailing: AnyView(Button("Not now") { state.routineOffer = nil }.buttonStyle(LinkButton())))
+            Text("Airborne can repeat this in \(offer.plan.target) without the model. Risky steps still ask first. Name it, or say \u{201C}save that as\u{201D} and a name.")
+                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                TextField("Name", text: $routineName, prompt: Text("Monday report"))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { if state.saveOffer(as: routineName) { routineName = "" } }
+                    .accessibilityLabel("Routine name")
+                Button("Save") { if state.saveOffer(as: routineName) { routineName = "" } }
+                    .buttonStyle(PrimaryButton())
+                    .disabled(routineName.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let note = state.routineNote {
+                Text(note).font(T.caption).foregroundStyle(P.cutaway).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
+        .onAppear { if routineName.isEmpty { routineName = String(offer.title.prefix(RoutineStore.maxNameChars)) } }
+        .onChange(of: offer.taskID) { routineName = String(offer.title.prefix(RoutineStore.maxNameChars)) }
+    }
+
+    /// What the last routine action did ("Saved ..."), or why it could not run.
+    func routineNotice(_ note: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 10)).foregroundStyle(P.canopy)
+            Text(note).font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("OK") { state.routineNote = nil }.buttonStyle(LinkButton())
+        }
+        .accessibilityElement(children: .contain)
     }
 
     func now(_ t: TaskRecord) -> some View {

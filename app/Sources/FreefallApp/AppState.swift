@@ -1628,6 +1628,7 @@ final class AppState: ObservableObject {
             routineNote = nil
         } else if t.state == "active" || t.state == "queued" {
             routineOffer = nil
+            routineNote = nil
         }
         return false
     }

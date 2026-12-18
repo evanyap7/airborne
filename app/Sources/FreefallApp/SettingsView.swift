@@ -113,6 +113,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            routinesSection
             startupSection
             safetySection
             brainSection
@@ -520,6 +521,78 @@ struct SettingsView: View {
         .onAppear {
             launchAtLogin = state.loginItem.isOn
             launchNote = state.loginItem.note
+        }
+    }
+
+    /// The routine whose name is being edited, and the name typed so far.
+    @ViewState var renamingRoutine: String?
+    @ViewState var routineNewName = ""
+    @ViewState var renameNote: String?
+    /// The routine Delete is about to remove (asks first).
+    @ViewState var deletingRoutine: String?
+
+    var routinesSection: some View {
+        Section(header: FormHeader("Routines")) {
+            Text("Tasks you saved to do again. Each runs in the app it was saved in, in Private mode, without the model. Risky steps still ask first. Kept only on this Mac.")
+                .font(T.callout).foregroundStyle(P.ink2)
+            if state.routineList.isEmpty {
+                Text("None yet. After a task in Private mode, choose Save as routine, or say \u{201C}save that as\u{201D} and a name.")
+                    .font(T.callout).foregroundStyle(P.ink3)
+            }
+            ForEach(state.routineList, id: \.name) { r in
+                if renamingRoutine == r.name {
+                    HStack {
+                        TextField("New name", text: $routineNewName).onSubmit { rename(r.name) }
+                        Button("Save") { rename(r.name) }
+                            .disabled(routineNewName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Cancel") { renamingRoutine = nil; renameNote = nil }
+                    }
+                    if let renameNote { Text(renameNote).font(T.callout).foregroundStyle(.red) }
+                } else {
+                    LabeledContent {
+                        HStack {
+                            Button("Run") { state.runRoutine(r.name) }
+                                .help("Runs it in \(r.plan.target) in the current mode.")
+                            Button("Rename") { routineNewName = r.name; renameNote = nil; renamingRoutine = r.name }
+                            Button("Delete") { deletingRoutine = r.name }
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(r.name).lineLimit(1).truncationMode(.middle)
+                            Text(Self.routineDetail(r)).font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+                        }
+                    }
+                }
+            }
+            if let note = state.routineNote { Text(note).font(T.callout).foregroundStyle(P.ink2) }
+        }
+        .confirmationDialog(
+            "Delete \(deletingRoutine ?? "this routine")?",
+            isPresented: Binding(get: { deletingRoutine != nil }, set: { if !$0 { deletingRoutine = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let name = deletingRoutine { state.deleteRoutine(name) }
+                deletingRoutine = nil
+            }
+            Button("Cancel", role: .cancel) { deletingRoutine = nil }
+        } message: {
+            Text("It is removed from this Mac. This cannot be undone.")
+        }
+    }
+
+    /// "FixtureApp, 3 steps. Say “do my Monday report”."
+    static func routineDetail(_ r: NamedRoutine) -> String {
+        let n = r.plan.steps.count
+        return "\(r.plan.target), \(n) \(n == 1 ? "step" : "steps"). Say \u{201C}do my \(r.name)\u{201D}."
+    }
+
+    func rename(_ name: String) {
+        if let why = state.renameRoutine(name, to: routineNewName) {
+            renameNote = why
+        } else {
+            renamingRoutine = nil
+            renameNote = nil
         }
     }
 

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import FreefallApp
@@ -175,6 +176,34 @@ import Testing
         let ask = try #require(f.sent.last { $0.type == EventType.inputTextAppend })
         #expect(ask.data["text"]?.string == "run Monday report")
         #expect(ask.data["routine_only"]?.bool == true)
+    }
+
+    @Test func settingsNameTheAppTheStepsAndWhatToSay() {
+        #expect(SettingsView.routineDetail(NamedRoutine(name: "Monday report", plan: Self.plan))
+            == "FixtureApp, 3 steps. Say \u{201C}do my Monday report\u{201D}.")
+        var one = Self.plan
+        one.steps = [RoutineStep(action: "plan")]
+        #expect(SettingsView.routineDetail(NamedRoutine(name: "x", plan: one)).hasPrefix("FixtureApp, 1 step."))
+    }
+
+    @Test func thePopoverMakesRoomForTheOfferAndTheSavedLine() throws {
+        _ = NSApplication.shared
+        let f = Fixture()
+        f.state.tasks = []
+        func height() -> CGFloat {
+            let host = PopoverView(state: f.state).makeController()
+            host.view.layoutSubtreeIfNeeded()
+            return host.sizeThatFits(in: CGSize(width: 360, height: 2000)).height
+        }
+        let plain = height()
+        f.state.routineUpdate(done("1"))
+        let offered = height()
+        #expect(offered > plain + 60)
+        #expect(f.state.saveOffer(as: "Monday report"))
+        let saved = height()
+        #expect(saved > plain && saved < offered)
+        f.state.routineNote = nil
+        #expect(height() == plain)
     }
 
     @Test func runOutsideTheRoutinesAppSaysWhereItRuns() throws {
