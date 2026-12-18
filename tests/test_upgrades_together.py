@@ -68,6 +68,15 @@ NEVER_TOUCH = "never_touch: Bank is on the never-touch list in Airborne's Settin
         ("make it bold instead", True, False, "correct", "make it bold instead"),
         # with nothing to save, "save that as" is words for the task too
         ("save it as a PDF", False, False, "correct", "save it as a PDF"),
+        # words that change course correct the task, even when they would
+        # also be an instant command on their own
+        ("open Safari instead", False, False, "correct", "open Safari instead"),
+        ("switch to Chrome instead", False, False, "correct", "switch to Chrome instead"),
+        ("type hi rather", False, False, "correct", "type hi rather"),
+        # an open that points at the screen, not at an app, is about the task
+        ("open the second one", False, False, "correct", "open the second one"),
+        ("open the other result", False, False, "correct", "open the other result"),
+        ("open Spotify", False, False, "instant", "open Spotify"),
     ],
 )
 def test_words_said_while_a_task_runs_are_sorted_in_one_order(tmp_path, monkeypatch, text, approval, offer, kind, rest):

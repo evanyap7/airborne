@@ -83,6 +83,29 @@ _NEXT = re.compile(
 )
 
 
+# Words that mark a change to the running task: "open Safari instead",
+# "type hi rather". With one, words that would also be an instant command
+# correct the task; they never wait for it to end.
+_CHANGE = re.compile(r"(?<![\w'’])(?:instead|rather)(?![\w'’])", re.IGNORECASE)
+# What an `open` names when it points at the screen, not at an app: "open the
+# second one", "open the other result" (the name instant.py read).
+_ON_SCREEN = re.compile(
+    r"^(?:first|second|third|fourth|fifth|last|next|previous|other|top|bottom|same)\b"
+    r"|\b(?:ones?|results?|links?|items?|entr(?:y|ies)|options?|videos?|emails?|messages?)$",
+    re.IGNORECASE,
+)
+
+
+def changes_course(text: str) -> bool:
+    """The words say the running task should go another way ("... instead")."""
+    return bool(_CHANGE.search(text))
+
+
+def names_the_screen(name: str) -> bool:
+    """An `open` name that points at something on screen, not at an app."""
+    return bool(_ON_SCREEN.search(name.strip()))
+
+
 @dataclass(frozen=True)
 class Heard:
     kind: str  # stop | yes | no | unclear | next | correct

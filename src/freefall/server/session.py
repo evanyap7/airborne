@@ -38,7 +38,7 @@ from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
 from ..safety.gate import TypedLine
-from ..steer import answer, classify
+from ..steer import answer, changes_course, classify, names_the_screen
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
@@ -1284,7 +1284,9 @@ class Session:
                     as a routine
            routine  "run <name>" or "do my <name>" for a saved routine
            handoff  "ask Claude Code to ..." (handoff.py)
-           instant  an instant command ("scroll down", "switch to Notes")
+           instant  an instant command ("scroll down", "switch to Notes"),
+                    unless it changes course ("open Safari instead") or
+                    opens something on screen ("open the second one")
         4. next     "and then ...": a new request for after this task
            correct  anything else changes the running task
 
@@ -1303,8 +1305,12 @@ class Session:
             return "routine", request
         if handoff.detect(request) is not None:
             return "handoff", request
-        if self.instant_intent(request) is not None:
-            return "instant", request
+        # An instant command, unless the words change course ("open Safari
+        # instead") or an open points at the screen ("open the second one"):
+        # those are about the running task.
+        if not changes_course(request) and (intent := self.instant_intent(request)) is not None:
+            if intent.kind != "open" or not names_the_screen(intent.text):
+                return "instant", request
         return heard.kind, heard.text
 
     def routine_offered(self):
