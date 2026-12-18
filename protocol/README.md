@@ -55,6 +55,13 @@ on one side and not here fails the tests.
 - Accessibility reads only the bound target. Secure text fields and everything
   under them are never read or listed. Another app's name never goes to the
   brain (`client.state.frontmost_app` is the target's name or null).
+- Never-touch apps (macOS client only; the Windows and Linux clients have no
+  such list yet): the user lists apps by bundle id in Settings. Their windows
+  are left out of every frame, Private mode refuses to share one, their
+  elements are never read or sent, and every acting line aimed at one, or
+  sent while one is in front, is refused with `never_touch: <reason>`. The
+  brain tells the planner not to try that app again and never passes on the
+  app's name.
 - Esc twice stops everything (`computer.input.nack` with scope `escape`). A client
   that draws clears its drawings on one Esc and says so (`draw.event` cleared).
 - Drawings never post input and are never drawn over a password field.

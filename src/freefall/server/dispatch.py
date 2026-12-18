@@ -445,6 +445,11 @@ RECOVERY_HINTS = {
     "and ask the user to switch to Drive mode.",
     "no_frame_mapping": "the picture you aimed at was no longer current. Look at the new screenshot and aim again.",
     "open_invalid_url": "that address is not valid. Check it, and write a space as %20.",
+    # The Mac client's never-touch list (Settings > Privacy): the user keeps
+    # that app away from Airborne. It is hidden from the screenshot too.
+    "never_touch": "the app it would act in is on the user's never-touch list, so Airborne never sees it or "
+    "acts in it. Do not try that app again in any way. Do the rest elsewhere, or tell the user with say that "
+    "they need to do that part themselves.",
     # bad_command covers hard refusals and the user's own stop too: only this one, by its words.
     "bad_command: system shortcut": "keys go only to the shared app in this session, so system shortcuts "
     "are not sent. Use the app's own menus and buttons.",
@@ -474,6 +479,7 @@ REFUSED_BECAUSE = {
     "off_target_app": "this session only acts in its shared app",
     "off_target_window": "another window covered that spot",
     "off_target_element": "that element is not in the app being used",
+    "never_touch": "that app is on your never-touch list",
     "element_disabled": "that element is disabled",
     "background_focus": "it would bring an app to the front, which Background mode does only to open one",
     "open_not_found": "no app or folder has that name",
