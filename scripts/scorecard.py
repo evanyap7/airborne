@@ -1,4 +1,4 @@
-"""Scorecard: 20 everyday requests against the running app, judged by you.
+"""Scorecard: 25 everyday requests against the running app, judged by you.
 
     .venv/bin/python scripts/scorecard.py --list               # the tasks; nothing runs
     .venv/bin/python scripts/scorecard.py --paid --label mine  # all of them, 3 times each
@@ -11,6 +11,10 @@ in ~/.config/freefall/config.toml: steps, approvals, times and tokens come
 from that log, and whether it worked comes from you. Results stay in
 ~/.freefall/scorecards. Requests are typed, not spoken: this measures acting,
 not hearing. After Return you get --wait seconds to click the right window.
+
+Five of them change course: once the first step has run (or THEN_S has
+passed) the task's `then` words go to the running task, as if the user said
+them while it worked. The result is judged against what `then` asked for.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from pathlib import Path
 TASKS = Path(__file__).with_suffix(".json")
 DATA = Path.home() / ".freefall"
 LIMIT_S = 180
+THEN_S = 20  # a follow-up waits for the first step, but no longer than this
 FINAL = {"done", "failed", "stopped", "cancelled"}
 
 
@@ -80,15 +85,31 @@ async def call(op: str, **args):
     return reply["value"]
 
 
-async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S) -> dict:
+def rows_since(log: Path, start: int) -> list[dict]:
+    """The outcome rows written after byte `start`."""
+    if not log.exists():
+        return []
+    with log.open("rb") as fh:
+        fh.seek(start)
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S, then_s: float = THEN_S) -> dict:
     """Run one request to its end and read back what the log says about it."""
     start = log.stat().st_size if log.exists() else 0
     began = time.monotonic()
     state = "failed"
     why = None
+    then = task.get("then")
+    heard = None  # how the app took the follow-up, once it is said
     try:
         started = await call("run_task", text=task["ask"])
         while (state := (await call("task_status", id=started["task_id"]))["state"]) not in FINAL:
+            if then and heard is None and (time.monotonic() - began > then_s or measure(rows_since(log, start))["steps"]):
+                try:
+                    heard = (await call("steer", text=then))["heard"]
+                except ValueError as exc:  # it ended between the two calls
+                    heard = f"missed: {exc}"
             if time.monotonic() - began > limit_s:
                 await call("stop")
                 state = "timeout"
@@ -98,13 +119,13 @@ async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S) ->
         why = str(exc)
     seconds = time.monotonic() - began
     await asyncio.sleep(0.3)  # the last lines of the log
-    rows = []
-    if log.exists():
-        with log.open("rb") as fh:
-            fh.seek(start)
-            rows = [json.loads(line) for line in fh if line.strip()]
-    got = measure(rows)
-    return dict(id=task["id"], state=state, seconds=round(seconds, 2), **{**got, "why": got["why"] or why})
+    got = measure(rows_since(log, start))
+    if then and heard is None and not why:
+        why = "It ended before the follow-up was said."
+    run = dict(id=task["id"], state=state, seconds=round(seconds, 2), **{**got, "why": got["why"] or why})
+    if then:
+        run["then"] = heard
+    return run
 
 
 def logging_on() -> bool:
@@ -137,7 +158,7 @@ def main(argv=None) -> int:
         return 0
     if args.list or not args.paid:
         for t in tasks:
-            print(f"{t['id']:16} {t['ask']}")
+            print(f"{t['id']:16} {t['ask']}" + (f" / then: {t['then']}" if t.get("then") else ""))
         if not args.list:
             print(f"\n{len(tasks) * args.runs} runs would call your model. Add --paid to start.")
         return 0
@@ -160,7 +181,8 @@ def main(argv=None) -> int:
             if not log.exists():
                 print("The app is not writing its log. Restart it, then start again.", file=sys.stderr)
                 return 1
-            print(f"{run['state']} in {run['seconds']} s. {run['why'] or ''}")
+            heard = f" The follow-up was taken as: {run['then']}." if "then" in run else ""
+            print(f"{run['state']} in {run['seconds']} s. {run['why'] or ''}{heard}")
             run["worked"] = input(f"Expected: {t['done']} Did it? [y/N] ").strip().lower() in ("y", "yes")
             runs.append(run)
             out.write_text(json.dumps(runs, indent=1))  # after every run, so a stop loses nothing

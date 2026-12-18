@@ -19,10 +19,91 @@ def card():
     return mod
 
 
-def test_there_are_twenty_tasks_each_with_a_way_to_judge_it(card):
+def test_there_are_twenty_five_tasks_each_with_a_way_to_judge_it(card):
     tasks = json.loads(card.TASKS.read_text())
-    assert len({t["id"] for t in tasks}) == len(tasks) == 20
+    assert len({t["id"] for t in tasks}) == len(tasks) == 25
     assert all(t["ask"] and t["setup"] and t["done"] for t in tasks)
+
+
+def test_five_tasks_change_course_with_words_heard_as_a_correction(card):
+    from freefall.steer import classify
+
+    then = [t["then"] for t in json.loads(card.TASKS.read_text()) if "then" in t]
+    assert len(then) == 5
+    # Even with an approval open, none of them is taken as a yes or a no.
+    assert {classify(w, approval_open=True).kind for w in then} == {"correct"}
+
+
+def test_the_follow_up_is_said_once_the_first_step_has_run(card, tmp_path):
+    log = tmp_path / "outcomes.jsonl"
+    ops = []
+    states = ["active", "active", "active", "done"]
+
+    async def call(op, **args):
+        ops.append((op, args.get("text")))
+        if op == "run_task":
+            return dict(task_id=1, state="active")
+        if op == "steer":
+            return dict(heard="correct", task_id=1)
+        if len(states) == 3:  # the first step lands in the log
+            log.write_text(json.dumps(dict(ran="click", ok=True)) + "\n")
+        return dict(state=states.pop(0))
+
+    task = dict(id="x", ask="go to example.com", then="actually, wikipedia.org")
+    run = asyncio.run(card.run_one(task, log, call, then_s=60))
+    assert [o for o in ops if o[0] == "steer"] == [("steer", "actually, wikipedia.org")]
+    # Not before the step: the status poll that saw no step came first.
+    assert [o[0] for o in ops[:4]] == ["run_task", "task_status", "task_status", "steer"]
+    assert (run["state"], run["then"], run["why"]) == ("done", "correct", None)
+
+
+def test_a_follow_up_is_said_after_a_while_even_without_a_step(card, tmp_path):
+    states = ["active", "done"]
+
+    async def call(op, **args):
+        if op == "run_task":
+            return dict(task_id=1, state="active")
+        if op == "steer":
+            return dict(heard="correct", task_id=1)
+        return dict(state=states.pop(0))
+
+    run = asyncio.run(card.run_one(dict(id="x", ask="a", then="b"), tmp_path / "none", call, then_s=0))
+    assert run["then"] == "correct"
+
+
+def test_a_task_that_ends_before_its_follow_up_says_so(card, tmp_path):
+    async def call(op, **args):
+        if op == "steer":
+            raise ValueError("no task is running")
+        return dict(task_id=1, state="done")
+
+    run = asyncio.run(card.run_one(dict(id="x", ask="a", then="b"), tmp_path / "none", call, then_s=0))
+    assert run["then"] is None and run["why"] == "It ended before the follow-up was said."
+
+
+def test_a_follow_up_that_comes_too_late_is_recorded(card, tmp_path):
+    states = ["active", "done"]
+
+    async def call(op, **args):
+        if op == "run_task":
+            return dict(task_id=1, state="active")
+        if op == "steer":
+            raise ValueError("no task is running")
+        return dict(state=states.pop(0))
+
+    run = asyncio.run(card.run_one(dict(id="x", ask="a", then="b"), tmp_path / "none", call, then_s=0))
+    assert (run["state"], run["then"]) == ("done", "missed: no task is running")
+
+
+def test_tasks_without_a_follow_up_never_steer(card, tmp_path):
+    ops = []
+
+    async def call(op, **args):
+        ops.append(op)
+        return dict(task_id=1, state="done")
+
+    run = asyncio.run(card.run_one(dict(id="x", ask="a"), tmp_path / "none", call, then_s=0))
+    assert "steer" not in ops and "then" not in run
 
 
 def test_nothing_runs_without_paid(card, monkeypatch, capsys):
