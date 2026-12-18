@@ -11,7 +11,8 @@ import Foundation
 /// endpoint on this Mac (127.0.0.1, no key): one of its saved voices, more
 /// human than the system voices but slower to start. While VoiceStudio is
 /// not open, the on-device voice speaks.
-/// `stop()` silences either engine at once (talk shortcut, Esc).
+/// `stop()` silences any engine at once: the talk keys, the start of speech
+/// in Live mode, a typed request, Esc.
 public protocol SpeechEngine: AnyObject {
     var name: String { get }
     /// Queue one line; lines play in order.
@@ -86,15 +87,25 @@ public enum Speech {
 
 // MARK: - On-device
 
+/// What `SystemSpeech` drives: AVSpeechSynthesizer, or a recorder in tests.
+public protocol SpeechSynthesizing: AnyObject {
+    func speak(_ utterance: AVSpeechUtterance)
+    func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool
+    var delegate: (any AVSpeechSynthesizerDelegate)? { get set }
+}
+
+extension AVSpeechSynthesizer: SpeechSynthesizing {}
+
 public final class SystemSpeech: SpeechEngine {
     public let name = "system"
-    let synth = AVSpeechSynthesizer()
+    let synth: SpeechSynthesizing
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
 
     /// `voice` nil ("Default"): the most natural voice installed for the
     /// user's language (`best`), else the system's own voice for it.
-    public init(voice: String? = nil, rate: Double = 0.5) {
+    public init(voice: String? = nil, rate: Double = 0.5, synth: SpeechSynthesizing = AVSpeechSynthesizer()) {
+        self.synth = synth
         let chosen = voice ?? Self.best(for: AVSpeechSynthesisVoice.currentLanguageCode(), among: Self.installed)?.id
         self.voice = chosen.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
@@ -117,7 +128,8 @@ public final class SystemSpeech: SpeechEngine {
         synth.speak(u)  // queued after anything still speaking
     }
 
-    public func stop() { synth.stopSpeaking(at: .immediate) }
+    /// Mid-word, and AVSpeechSynthesizer drops every queued utterance.
+    public func stop() { _ = synth.stopSpeaking(at: .immediate) }
 
     /// Installed voices for the Settings picker, most natural first.
     public static var voices: [(id: String, name: String)] { pickerRows(installed) }
@@ -294,15 +306,28 @@ public final class OpenAISpeech: SpeechEngine {
         lock.unlock()
     }
 
+    /// Barge-in: the queue is dropped, the line in flight is cancelled (its
+    /// request with it), and what the player already holds is flushed. The
+    /// flush runs under the lock `play` takes, so no chunk of the stopped
+    /// line is scheduled after it.
     public func stop() {
         lock.lock()
         generation += 1
         queue.removeAll()
         worker?.cancel()
         worker = nil
-        lock.unlock()
         sink.flush()
+        lock.unlock()
         fallback?.stop()
+    }
+
+    /// Schedules `pcm` unless the line was stopped; false when it was.
+    func play(_ pcm: Data, _ gen: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard gen == generation, !Task.isCancelled else { return false }
+        sink.play(pcm)
+        return true
     }
 
     func next(_ gen: Int) -> String? {
@@ -332,14 +357,17 @@ public final class OpenAISpeech: SpeechEngine {
                     guard current(gen) else { return }
                     pending.append(bytes)
                     while pending.count >= Self.chunkBytes {
-                        sink.play(pending.prefix(Self.chunkBytes))
+                        guard play(pending.prefix(Self.chunkBytes), gen) else { return }
                         pending.removeFirst(Self.chunkBytes)
                         played = true
                     }
                 }
                 guard current(gen) else { return }
                 let even = pending.count - pending.count % 2
-                if even > 0 { sink.play(pending.prefix(even)); played = true }
+                if even > 0 {
+                    guard play(pending.prefix(even), gen) else { return }
+                    played = true
+                }
             } catch {
                 guard current(gen) else { return }
                 onError?("\(label) failed: \(Self.describe(error)); using the on-device voice")

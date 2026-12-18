@@ -1,0 +1,158 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import FreefallClient
+@testable import FreefallCore
+
+/// Records what the on-device voice was asked to do; never makes a sound.
+final class FakeSynth: SpeechSynthesizing {
+    var spoken: [String] = []
+    var stops: [AVSpeechBoundary] = []
+    weak var delegate: (any AVSpeechSynthesizerDelegate)?
+    func speak(_ utterance: AVSpeechUtterance) { spoken.append(utterance.speechString) }
+    func stopSpeaking(at boundary: AVSpeechBoundary) -> Bool { stops.append(boundary); return true }
+}
+
+/// Barge-in: the voice goes quiet the moment the user starts talking (the
+/// talk keys, the start of speech in Live mode, a typed request), for every
+/// engine: playback stops, queued lines are dropped, a request in flight is
+/// cancelled. Offline: fake engines, fake fetches, no sound.
+@Suite struct BargeInTests {
+    typealias Box = GuideTests.Box
+
+    func sayEnvelope(_ text: String) -> Envelope { Envelope(type: EventType.say, ts: 0, data: ["text": .string(text)]) }
+
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 2) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    // MARK: Every path the user starts talking by
+
+    @MainActor @Test func pushToTalkStopsTheVoice() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.handle(sayEnvelope("A long answer that is still being read out."))
+        s.beginTalk()
+        #expect(fake.stops == 1)
+    }
+
+    @MainActor @Test func aTypedRequestStopsTheVoice() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.handle(sayEnvelope("A long answer that is still being read out."))
+        s.sendText("open notes")
+        #expect(fake.stops == 1)
+    }
+
+    @MainActor @Test func speechStartingInLiveModeStopsTheVoice() {
+        let s = ClientSession(config: SessionConfig())
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.handle(sayEnvelope("Still reading the last answer."))
+        s.startLive()  // turning Live on is the user starting to talk
+        #expect(fake.stops == 1)
+        s.handle(Envelope(type: EventType.liveActivity, ts: 0, data: ["who": "user", "active": true]))
+        #expect(fake.stops == 2)
+        // The end of the user's speech and the agent's own turns are not barge-in.
+        s.handle(Envelope(type: EventType.liveActivity, ts: 0, data: ["who": "user", "active": false]))
+        s.handle(Envelope(type: EventType.liveActivity, ts: 0, data: ["who": "agent", "active": true]))
+        #expect(fake.stops == 2)
+    }
+
+    // MARK: Each engine stops for real
+
+    @Test func onDeviceVoiceStopsAtOnceAndDropsItsQueue() {
+        let synth = FakeSynth()
+        let tts = SystemSpeech(synth: synth)
+        tts.speak("First line.")
+        tts.speak("Second line.")
+        #expect(synth.spoken == ["First line.", "Second line."])
+        tts.stop()
+        // .immediate stops mid-word and empties AVSpeechSynthesizer's queue.
+        #expect(synth.stops == [.immediate])
+    }
+
+    /// A fetch that never sends a byte until cancelled (a cold VoiceStudio
+    /// loading its model), and records when its request is cancelled.
+    static func hangingFetch(requests: Box<[URLRequest]>, cancelled: Box<Int>) -> OpenAISpeech.Fetch {
+        { req in
+            requests.value.append(req)
+            return AsyncThrowingStream { c in
+                c.onTermination = { _ in cancelled.value += 1 }
+            }
+        }
+    }
+
+    @Test func voiceStudioStopCancelsTheRequestStillInFlight() async {
+        let sink = FakeSink()
+        let fallback = FakeSpeech()
+        let reqs = Box<[URLRequest]>([])
+        let cancelled = Box(0)
+        let tts = OpenAISpeech.voiceStudio(voice: SpeechSettings.voiceStudioDefaultVoice, sink: sink, fallback: fallback,
+                                           fetch: Self.hangingFetch(requests: reqs, cancelled: cancelled))
+        tts.speak("first line")
+        tts.speak("a queued line that must never be fetched")
+        await waitUntil { reqs.value.count == 1 }
+        tts.stop()
+        await waitUntil { cancelled.value == 1 }
+        #expect(cancelled.value == 1)  // the request in flight is cancelled, not left to finish
+        #expect(sink.flushes == 1)
+        #expect(fallback.stops == 1)  // the on-device fallback is silenced too
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        #expect(reqs.value.count == 1)  // the queued line was dropped
+        #expect(sink.chunks.isEmpty && fallback.spoken.isEmpty)  // and nothing speaks late
+    }
+
+    @Test func cloudVoiceStopCancelsItsStreamAndDropsTheQueue() async {
+        let sink = FakeSink()
+        let reqs = Box<[URLRequest]>([])
+        let cancelled = Box(0)
+        let chunk = Data(repeating: 1, count: 4_800)
+        let fetch: OpenAISpeech.Fetch = { req in
+            reqs.value.append(req)
+            return AsyncThrowingStream { c in
+                let t = Task {
+                    for _ in 0..<50 {
+                        try? await Task.sleep(nanoseconds: 30_000_000)
+                        if Task.isCancelled { break }
+                        c.yield(chunk)
+                    }
+                    c.finish()
+                }
+                c.onTermination = { _ in cancelled.value += 1; t.cancel() }
+            }
+        }
+        let tts = OpenAISpeech(key: "k", sink: sink, fetch: fetch)
+        tts.speak("one long line")
+        tts.speak("a queued line")
+        await waitUntil { !sink.chunks.isEmpty }
+        tts.stop()
+        let played = sink.chunks.count
+        await waitUntil { cancelled.value == 1 }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        #expect(cancelled.value == 1)
+        #expect(sink.chunks.count == played && sink.flushes == 1)
+        #expect(reqs.value.count == 1)
+    }
+
+    @Test func aFailedLineAfterAStopNeverFallsBackToTheMacVoice() async {
+        // The stop cancels the request, which fails it: that failure must not
+        // make the on-device voice say the line the user just talked over.
+        let fallback = FakeSpeech()
+        let started = Box(false)
+        let tts = OpenAISpeech.voiceStudio(voice: "demo0001", sink: FakeSink(), fallback: fallback, fetch: { _ in
+            AsyncThrowingStream { c in
+                started.value = true
+                c.onTermination = { _ in c.finish(throwing: URLError(.cancelled)) }
+            }
+        })
+        tts.speak("hello")
+        await waitUntil { started.value }
+        tts.stop()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        #expect(fallback.spoken.isEmpty)
+    }
+}

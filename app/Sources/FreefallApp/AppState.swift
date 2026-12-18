@@ -378,6 +378,13 @@ final class AppState: ObservableObject {
         testVoice?.speak(text)
     }
 
+    /// The user started talking or typing: every voice goes quiet at once,
+    /// the session's and Play a test reply's.
+    func stopVoices() {
+        session?.stopSpeaking()
+        testVoice?.stop()
+    }
+
     /// Opens onboarding again (Settings > General). Set by the app delegate.
     var runOnboarding: () -> Void = {}
 
@@ -1184,6 +1191,7 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        stopVoices()  // a typed request talks over the last answer
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
@@ -1476,6 +1484,7 @@ final class AppState: ObservableObject {
             overlay.model.showError("Microphone unavailable")
             return
         }
+        stopVoices()  // Live listens from now on: the last answer stops
         live = true
         liveDetail = "Starting"
         if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
@@ -1495,7 +1504,7 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
-        session?.stopSpeaking()  // the talk shortcut silences Freefall at once
+        stopVoices()  // the talk shortcut silences Airborne at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.

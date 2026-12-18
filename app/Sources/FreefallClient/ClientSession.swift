@@ -293,7 +293,9 @@ public final class ClientSession {
         }
     }
 
-    /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
+    /// Silence now: the user started talking (the talk keys, the start of
+    /// speech in Live mode, a typed request) or pressed Esc. Queued lines are
+    /// dropped and a line still being fetched is cancelled.
     public func stopSpeaking() { speaker?.stop() }
 
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
@@ -581,6 +583,7 @@ public final class ClientSession {
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
+        stopSpeaking()  // a new request talks over the last answer
         resumeInput()
         wantScreen()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
@@ -653,6 +656,7 @@ public final class ClientSession {
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
+        stopSpeaking()  // the user is talking: the voice goes quiet at once
         talk.begin(keeping: config.onDeviceSpeech != nil)
         wantScreen()  // back by the time the user has finished speaking
     }
@@ -728,6 +732,7 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
+        stopSpeaking()
         stopped = false
         tap?.resetKillSwitch()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
@@ -1134,6 +1139,9 @@ public final class ClientSession {
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
                 if a.interrupted == true { voice.flush() }
+                // The user started speaking in Live: a `say` line still being
+                // read out stops (the Live model's own voice stops on `interrupted`).
+                if a.who == "user", a.active { stopSpeaking() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }

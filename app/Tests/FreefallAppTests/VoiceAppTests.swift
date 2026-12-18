@@ -1,0 +1,61 @@
+import AVFoundation
+import Foundation
+import FreefallClient
+import FreefallCore
+import Testing
+@testable import FreefallApp
+
+/// Records what it was asked to say; never makes a sound.
+private final class SilentSpeech: SpeechEngine {
+    let name = "silent"
+    var spoken: [String] = []
+    var stops = 0
+    var onAudioStart: ((String, String) -> Void)?
+    func speak(_ text: String) { spoken.append(text) }
+    func stop() { stops += 1 }
+}
+
+private final class QuietMic: MicrophoneStreaming {
+    var onChunk: ((Data) -> Void)?
+    var onLevel: ((Double) -> Void)?
+    var deviceID: UInt32?
+    func start() throws {}
+    func stop() {}
+}
+
+/// An AppState on a throwaway settings suite, connected to a session that
+/// never opens a socket. Nothing is spoken out loud.
+@MainActor
+private func voiceState(_ name: String) -> AppState {
+    KeychainStore.service = "ai.freefall.voice-app-tests"
+    let suite = "ai.freefall.app.voice-tests.\(name)"
+    let store = UserDefaults(suiteName: suite)!
+    store.removePersistentDomain(forName: suite)
+    let s = AppState(store: store, mic: QuietMic())
+    s.keyIsSaved = { _ in false }
+    s.chatgptSignIn = .chatgpt
+    s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]
+    s.speechModel = ""
+    s.provider = "OpenAI"
+    s.model = "gpt-6-luna"
+    s.captureMode = .screen
+    s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
+    s.startAudioWatch = { _ in { } }
+    s.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .allowed) }
+    s.recordReadiness = { _ in }
+    s.session = ClientSession(config: SessionConfig())
+    s.status = .connected
+    return s
+}
+
+@MainActor @Test func theTalkKeysAndATypedRequestSilenceEveryVoice() {
+    let s = voiceState("barge-in")
+    let reply = SilentSpeech(), test = SilentSpeech()
+    s.session?.speaker = reply
+    s.testVoice = test
+    s.ask("open notes")
+    #expect(reply.stops >= 1 && test.stops == 1)
+    s.startListening()
+    #expect(reply.stops >= 2 && test.stops == 2)
+    s.stopListening()
+}
