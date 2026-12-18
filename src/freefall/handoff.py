@@ -562,6 +562,13 @@ async def run(argv: list[str], cwd: str, env: dict[str, str], timeout_s: float) 
         try:
             await _end(proc)
         finally:
+            # A second stop can cut _end short while SIGTERM's grace runs:
+            # the agent and its group still get SIGKILL before this returns.
+            if sys.platform == "win32":
+                with suppress(ProcessLookupError):
+                    proc.kill()
+            else:
+                _signal_group(proc.pid, signal.SIGKILL)
             readers.cancel()
             with suppress(BaseException):
                 await readers

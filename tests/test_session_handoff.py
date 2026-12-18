@@ -486,3 +486,49 @@ def test_the_agent_ends_when_the_brain_is_sent_sigterm(tmp_path):
             for pid in (int(p) for p in pids.read_text().split()):
                 with contextlib.suppress(ProcessLookupError):
                     os.kill(pid, signal.SIGKILL)
+
+
+STUBBORN_AGENT = """#!{python}
+import os, signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open({pid!r} + ".tmp", "w") as f:
+    f.write(str(os.getpid()))
+os.rename({pid!r} + ".tmp", {pid!r})
+time.sleep(120)
+"""
+
+
+def test_a_second_stop_while_the_first_is_ending_the_agent_still_ends_it(tmp_path):
+    # Stop, then a stop word a moment later: the second cancel lands while the
+    # first waits out SIGTERM. An agent that ignores SIGTERM must still end.
+    pid_file = tmp_path / "agent.pid"
+    exe = tmp_path / "stubborn-agent"
+    exe.write_text(STUBBORN_AGENT.format(python=sys.executable, pid=str(pid_file)))
+    exe.chmod(0o755)
+
+    async def run():
+        job = asyncio.create_task(handoff.run([str(exe)], str(tmp_path), {"PATH": "/usr/bin:/bin"}, 120))
+        for _ in range(500):
+            if pid_file.exists():
+                break
+            await asyncio.sleep(0.02)
+        job.cancel()
+        await asyncio.sleep(0.3)  # inside the SIGTERM grace
+        job.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+        return int(pid_file.read_text())
+
+    agent = asyncio.run(run())
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:  # killed but maybe not yet reaped: reap it here
+            with contextlib.suppress(ChildProcessError):
+                if os.waitpid(agent, os.WNOHANG)[0] == agent:
+                    break
+            time.sleep(0.05)
+        assert gone(agent, 0.5), "an agent that ignores SIGTERM must still be killed"
+        assert not handoff._running
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(agent, 9)
