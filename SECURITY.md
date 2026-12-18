@@ -20,5 +20,5 @@ Please report privately to the maintainers (open a private security advisory on 
 
 - Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
 - `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
-- Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
+- Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager). The Mac app's Settings > Privacy > Never touch does more: a listed app is left out of every frame, its buttons and fields are never read, and every click, key, scroll, drag or open aimed at it, or made while it is in front, is refused in the app before anything is posted. Not yet in the Windows and Linux clients.
 - Command line: grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from. Mac app: grant Screen Recording, Accessibility and Microphone to Airborne itself (Input Monitoring only if macOS asks), not to a terminal.
