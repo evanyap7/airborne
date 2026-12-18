@@ -21,6 +21,8 @@ import Testing
         var front: pid_t? = NeverTouchExecutorTests.notes
         var opened: [OpenTarget] = []
         var infoAsked = 0
+        /// Where the bank app's floating panel covers Notes (any layer).
+        var panelOver: ((CGPoint) -> Bool)?
     }
 
     func executor(_ mode: InputMode = .background, list: NeverTouch = list) -> (Executor, Poster, World) {
@@ -29,6 +31,7 @@ import Testing
         ex.neverTouch = list
         ex.preferAX = false
         ex.appAt = { p in p.x >= 756 ? Self.bank : Self.notes }
+        ex.ownersAt = { p in (world.panelOver?(p) == true ? [Self.bank] : []) + [p.x >= 756 ? Self.bank : Self.notes] }
         ex.frontmostPID = { world.front }
         ex.pointerLocation = { (Double(Self.bankX), 300) }
         ex.stackFor = { pid in [StackedWindow(x: 0, y: 0, w: 1512, h: 982, isTarget: true)] }
@@ -88,6 +91,20 @@ import Testing
             ]
             for cmd in cmds { #expect(refused(ex.execute(cmd, mapping: Self.map)), "\(mode) \(cmd)") }
             #expect(poster.log.isEmpty && ex.held.isEmpty, "\(mode)")
+        }
+    }
+
+    /// A floating panel of the bank app (any window layer) over a spot in
+    /// Notes: a real click there lands in the panel, so it is refused too.
+    @Test func aCommandAtANeverTouchAppsPanelOverAnotherAppIsRefused() {
+        for mode in [InputMode.background, .drive, .dryRun] {
+            let (ex, poster, world) = executor(mode)
+            world.panelOver = { p in p.x < 756 }
+            for cmd: Command in [.click(x: Self.notesX, y: 300, button: .left, count: 1), .scroll(x: Self.notesX, y: 300, dx: 0, dy: 3),
+                                 .drag(x1: Self.notesX + 10, y1: 300, x2: Self.notesX, y2: 300)] {
+                #expect(refused(ex.execute(cmd, mapping: Self.map)), "\(mode) \(cmd)")
+            }
+            #expect(poster.log.isEmpty, "\(mode)")
         }
     }
 

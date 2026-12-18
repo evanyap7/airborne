@@ -281,6 +281,26 @@ public final class Executor {
     public var appPID: (String) -> pid_t? = { Apps.find($0)?.processIdentifier }
     /// The bundle id of the app at a path. Replaceable in tests.
     public var bundleIDAt: (String) -> String? = { Bundle(url: URL(fileURLWithPath: $0))?.bundleIdentifier }
+    /// Every app with a window at a point, from the top down to the first
+    /// normal (layer 0) window, never Airborne itself: panels, popovers and
+    /// menus count, since a real click lands on the top one. Replaceable in tests.
+    public lazy var ownersAt: (CGPoint) -> [pid_t] = { [unowned self] p in Self.owners(at: p, excluding: self.ownPID) }
+
+    static func owners(at p: CGPoint, excluding own: pid_t) -> [pid_t] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return [] }
+        var out: [pid_t] = []
+        for w in info {
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != own,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat],
+                  CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0).contains(p)
+            else { continue }
+            if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
+            out.append(pid)
+            if (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 { break }
+        }
+        return out
+    }
 
     /// Private mode: another app's name never goes to the brain.
     var hidesOtherNames: Bool { targetApp != nil && restrictClicksToTarget }
@@ -305,10 +325,10 @@ public final class Executor {
 
     /// Every app a line could act in, checked against the never-touch list:
     /// the app in front (keys go there, and its windows may be on top), the
-    /// target app, the app under each place the line names (both ends of a
-    /// drag), the pointer's for a button held where it is, and in Background
-    /// without a target the process its events go to. `open` checks what it
-    /// opens instead (open()).
+    /// target app, the apps under each place the line names (both ends of a
+    /// drag; a panel of any layer on top counts), the pointer's for a button
+    /// held where it is, and in Background without a target the process its
+    /// events go to. `open` checks what it opens instead (open()).
     func neverTouchCheck(_ cmd: Command, mapping: Mapping?) -> ExecOutcome? {
         guard !neverTouch.isEmpty, NeverTouch.touches(cmd) else { return nil }
         if case .open = cmd { return nil }
@@ -325,6 +345,7 @@ public final class Executor {
             points.append(CGPoint(x: p.x, y: p.y))
         }
         var pids: [pid_t?] = [frontmostPID(), targetApp.flatMap(appPID)] + points.map { appAt($0) }
+            + points.flatMap { ownersAt($0) }
         if mode == .background, targetApp == nil { pids.append(targetPID(at: points.first)) }
         return neverTouched(pids)
     }
