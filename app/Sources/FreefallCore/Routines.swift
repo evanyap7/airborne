@@ -58,12 +58,23 @@ public final class RoutineStore {
     /// it: empty, longer than `maxNameChars`, or holding control characters.
     public static func clean(_ name: String) -> String? {
         let t = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !t.isEmpty, t.count <= maxNameChars else { return nil }
+        // Code points, as the brain counts (Python len), not Swift characters.
+        guard !t.isEmpty, t.unicodeScalars.count <= maxNameChars else { return nil }
         let unprintable: Set<Unicode.GeneralCategory> = [.control, .format, .surrogate, .privateUse, .unassigned,
                                                          .lineSeparator, .paragraphSeparator, .spaceSeparator]
         guard !t.unicodeScalars.contains(where: { $0 != " " && unprintable.contains($0.properties.generalCategory) })
         else { return nil }
         return t
+    }
+
+    /// A task title cut to a name the brain takes (the popover's suggestion).
+    public static func suggestedName(_ title: String) -> String {
+        var cut = ""
+        for c in title {
+            guard cut.unicodeScalars.count + c.unicodeScalars.count <= maxNameChars else { break }
+            cut.append(c)
+        }
+        return cut
     }
 
     /// The routine saved under `name` (case and spaces ignored).
@@ -105,7 +116,8 @@ public final class RoutineStore {
     /// The limits of RoutinePlan in protocol/freefall-protocol.v1.json: the
     /// brain refuses the whole `routines.set` when one plan breaks them.
     public static func fitsTheWire(_ p: RoutinePlan) -> Bool {
-        (1...512).contains(p.request.count) && (1...256).contains(p.target.count) && (1...40).contains(p.steps.count)
+        (1...512).contains(p.request.unicodeScalars.count) && (1...256).contains(p.target.unicodeScalars.count)
+            && (1...40).contains(p.steps.count)
             && p.steps.allSatisfy { ["press", "focus", "type", "plan"].contains($0.action) }
     }
 

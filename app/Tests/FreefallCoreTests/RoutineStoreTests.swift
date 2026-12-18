@@ -91,6 +91,25 @@ import Testing
         #expect(RoutineStore.key("Monday  Report") == RoutineStore.key("monday report"))
     }
 
+    @Test func lengthsAreCountedTheWayTheBrainCountsThem() throws {
+        // The brain counts code points (Python len), not what Swift shows as
+        // one character: 41 flags are 82 code points, and a name the brain
+        // refuses would make it refuse every routine in routines.set.
+        let flags = String(repeating: "\u{1F1F8}\u{1F1EC}", count: 41)
+        #expect(flags.count == 41)
+        #expect(RoutineStore.clean(flags) == nil)
+        #expect(RoutineStore.clean(String(repeating: "\u{1F1F8}\u{1F1EC}", count: 40)) != nil)
+        // The popover's suggested name fits too.
+        let title = String(repeating: "e\u{301}", count: 60)
+        let suggested = RoutineStore.suggestedName(title)
+        #expect(suggested.unicodeScalars.count <= RoutineStore.maxNameChars)
+        #expect(RoutineStore.clean(suggested) != nil)
+        // A plan the brain would refuse for its length stays out of the list.
+        var long = Self.other
+        long.request = String(repeating: "e\u{301}", count: 300)  // 300 characters, 600 code points
+        #expect(!RoutineStore.fitsTheWire(long))
+    }
+
     @Test func thirtyTwoIsTheMostAndBadPlansAreRefused() throws {
         let dir = scratchDir()
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }

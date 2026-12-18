@@ -313,8 +313,8 @@ struct PopoverView: View {
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
-        .onAppear { if routineName.isEmpty { routineName = String(offer.title.prefix(RoutineStore.maxNameChars)) } }
-        .onChange(of: offer.taskID) { routineName = String(offer.title.prefix(RoutineStore.maxNameChars)) }
+        .onAppear { if routineName.isEmpty { routineName = RoutineStore.suggestedName(offer.title) } }
+        .onChange(of: offer.taskID) { routineName = RoutineStore.suggestedName(offer.title) }
     }
 
     /// What the last routine action did ("Saved ..."), or why it could not run.
