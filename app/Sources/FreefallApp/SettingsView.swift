@@ -559,7 +559,7 @@ struct SettingsView: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    DropMark(size: 36)
+                    PlaneMark(size: 36)
                     VStack(alignment: .leading) {
                         Text("Airborne").font(T.title)
                         Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)

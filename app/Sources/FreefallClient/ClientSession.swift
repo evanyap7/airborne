@@ -1040,7 +1040,7 @@ public final class ClientSession {
                 if env.type == EventType.safetyStarted { preview(s) }
                 events.safety(s, env.type == EventType.safetyFinished)
                 // Blocked, or allowed and then not sent after all (stale target,
-                // repeat guard): no click comes, so the Drop goes back now.
+                // repeat guard): no click comes, so the Plane goes back now.
                 if s.outcome == "block" || s.withdrawn == true { overlay?.model.cancelPreview() }
                 if s.outcome == "block" { overlay?.model.showError(s.reason ?? "Blocked for safety") }  // showError fits it in 40
             }
@@ -1098,7 +1098,7 @@ public final class ClientSession {
         }
     }
 
-    /// The gate is deciding a line that acts at a point: fly the Drop there
+    /// The gate is deciding a line that acts at a point: fly the Plane there
     /// now, so the user sees where it will act before the decision lands.
     /// Feedback only: nothing is posted until the line itself arrives, and
     /// the preview lands with no click ripple. A block, a declined or timed
@@ -1377,7 +1377,7 @@ public final class ClientSession {
             finish(cmd, out)
             return
         }
-        // The action runs now; the Drop flies to the target alongside it.
+        // The action runs now; the Plane flies to the target alongside it.
         if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             o.model.fly(to: CGPoint(x: g.x, y: g.y))

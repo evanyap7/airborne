@@ -5,12 +5,12 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
-struct DropMark: View {
+/// The Plane as a brand mark.
+struct PlaneMark: View {
     var size: CGFloat = 16
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
+        PlaneShape().fill(Theme.Gradient.body(for: .idle))
+            .overlay(PlaneShape().stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 1, lineJoin: .round)))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

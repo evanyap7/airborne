@@ -60,7 +60,7 @@ struct DisclosureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                DropMark(size: 28)
+                PlaneMark(size: 28)
                 Text("Before Airborne starts").font(T.title).foregroundStyle(P.ink)
             }
             .padding(.bottom, 14)

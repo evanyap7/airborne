@@ -5,7 +5,7 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Freefall: menu-bar app. The Drop lives on screen; this shell is the quiet
+// Freefall: menu-bar app. The Plane lives on screen; this shell is the quiet
 // utility around it (popover, onboarding, settings, history).
 //
 //   Freefall.app                      normal launch

@@ -1,20 +1,42 @@
 import AppKit
 import SwiftUI
 
-/// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
-/// at (3, 3), which is the hotspot.
-public struct DropShape: Shape {
+/// The Plane: an aeroplane seen from above, in a 28 pt box. Its nose is at (3, 3),
+/// which is the hotspot, and the body runs down and to the right through (16, 16).
+public struct PlaneShape: Shape {
     public init() {}
+
+    /// One side of the outline, from the nose back to the tail. `u` is the distance from
+    /// the nose along the body, `v` the distance out along the wing, `c` a curve's control point.
+    private static let side: [(u: CGFloat, v: CGFloat, c: (u: CGFloat, v: CGFloat)?)] = [
+        (5.4, 2.7, (1.2, 2.7)),  // rounded nose
+        (13.0, 2.8, nil),  // body
+        (20.4, 9.8, nil),  // wing, front edge
+        (23.2, 9.5, (22.6, 11.4)),  // wing tip
+        (22.4, 2.8, nil),  // wing, back edge
+        (26.0, 2.1, nil),  // rear body
+        (28.2, 4.9, nil),  // tail, front edge
+        (29.7, 4.7, (29.5, 5.8)),  // tail tip
+        (29.0, 0, nil),  // tail, back edge
+    ]
+
     public func path(in rect: CGRect) -> Path {
         let k = rect.width / 28
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
+        let s = CGFloat(0.5).squareRoot()
+        func p(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + (3 + (u + v) * s) * k, y: rect.minY + (3 + (u - v) * s) * k)
+        }
+        let side = Self.side
         var path = Path()
-        path.move(to: p(3, 3))
-        path.addLine(to: p(18.43, 7.34))
-        let c = p(16, 16)
-        let a0 = atan2(7.34 - 16, 18.43 - 16)
-        let a1 = atan2(18.43 - 16, 7.34 - 16)
-        path.addArc(center: c, radius: 9 * k, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+        path.move(to: p(0, 0))
+        for a in side {
+            if let c = a.c { path.addQuadCurve(to: p(a.u, a.v), control: p(c.u, c.v)) } else { path.addLine(to: p(a.u, a.v)) }
+        }
+        // The other side, walked back from the tail to the nose.
+        for i in side.indices.reversed() {
+            let to = i == 0 ? p(0, 0) : p(side[i - 1].u, -side[i - 1].v)
+            if let c = side[i].c { path.addQuadCurve(to: to, control: p(c.u, -c.v)) } else { path.addLine(to: to) }
+        }
         path.closeSubpath()
         return path
     }
@@ -96,17 +118,18 @@ public struct BuddyView: View {
                     .position(x: 16, y: 16)
             }
             // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
+            PlaneShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
+            PlaneShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
             if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
+                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(PlaneShape())
             }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
+            // The cockpit window, just behind the nose.
+            Ellipse().fill(.white.opacity(0.45)).frame(width: 5.2, height: 2.2)
+                .rotationEffect(.degrees(45)).position(x: 8.3, y: 8.3)
             if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
+                PlaneShape().stroke(Theme.Palette.ink.opacity(0.6), style: StrokeStyle(lineWidth: 2.6, lineJoin: .round))
             }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+            PlaneShape().stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)
