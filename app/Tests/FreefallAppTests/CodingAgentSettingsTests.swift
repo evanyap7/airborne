@@ -21,15 +21,15 @@ import Testing
     #expect(state.codingAgentCommand == CodingAgent.defaultCommand)
     #expect(!state.brainArguments.contains("--handoff"))
 
-    state.addCodingAgentFolder(path: "/Users/me/projects/airborne")
-    state.addCodingAgentFolder(path: "/Users/me/projects/airborne")  // listed once
-    #expect(state.codingAgentFolders == [CodingAgent.Folder(name: "airborne", path: "/Users/me/projects/airborne")])
+    state.addCodingAgentFolder(path: "/Homes/me/projects/airborne")
+    state.addCodingAgentFolder(path: "/Homes/me/projects/airborne")  // listed once
+    #expect(state.codingAgentFolders == [CodingAgent.Folder(name: "airborne", path: "/Homes/me/projects/airborne")])
     #expect(restarts == 0)  // off: nothing for the brain to pick up
 
     state.codingAgentOn = true
     #expect(restarts == 1)
     let i = try #require(state.brainArguments.firstIndex(of: "--handoff"))
-    #expect(state.brainArguments[i + 1].contains("/Users/me/projects/airborne"))
+    #expect(state.brainArguments[i + 1].contains("/Homes/me/projects/airborne"))
 
     state.codingAgentCommand = "codex exec --sandbox workspace-write"
     #expect(restarts == 2)
@@ -41,7 +41,7 @@ import Testing
     #expect(again.codingAgentFolders.map(\.name) == ["airborne"])
     #expect(again.codingAgentCommand == "codex exec --sandbox workspace-write")
 
-    state.removeCodingAgentFolder(path: "/Users/me/projects/airborne")
+    state.removeCodingAgentFolder(path: "/Homes/me/projects/airborne")
     #expect(state.codingAgentFolders.isEmpty && restarts == 3)
     state.codingAgentOn = false
     #expect(!state.brainArguments.contains("--handoff") && restarts == 4)

@@ -11,9 +11,9 @@ from freefall import handoff
 from freefall.handoff import Folder, Refusal, Settings
 
 FOLDERS = (
-    Folder("airborne", "/Users/me/projects/airborne"),
-    Folder("jarvis", "/Users/me/jarvis"),
-    Folder("Univers-Web-Dev", "/Users/me/projects/Univers-Web-Dev"),
+    Folder("airborne", "/Homes/me/projects/airborne"),
+    Folder("notebook", "/Homes/me/notebook"),
+    Folder("Acme-Web-Dev", "/Homes/me/projects/Acme-Web-Dev"),
 )
 
 
@@ -31,8 +31,8 @@ FOLDERS = (
             "Ask Claude Code to fix the failing test in my airborne project.",
             "fix the failing test in my airborne project.",
         ),
-        ("have Claude Code add a README in jarvis", "add a README in jarvis"),
-        ("tell the coding agent to bump the version in my jarvis repo", "bump the version in my jarvis repo"),
+        ("have Claude Code add a README in notebook", "add a README in notebook"),
+        ("tell the coding agent to bump the version in my notebook repo", "bump the version in my notebook repo"),
         ("please ask claude code to run the linter in airborne", "run the linter in airborne"),
         ("can you ask Claude Code to tidy the imports in airborne", "tidy the imports in airborne"),
         ("Hey Airborne, ask Claude Code to fix the build in airborne", "fix the build in airborne"),
@@ -76,8 +76,8 @@ def test_anything_else_stays_a_normal_request(text):
         ("fix the failing test in the Airborne repo", "airborne"),
         ("fix the failing test in airborne", "airborne"),
         ("fix the failing test in air borne", "airborne"),  # how speech splits a name
-        ("bump the version for jarvis", "jarvis"),
-        ("fix the nav bar in my univers web dev project", "Univers-Web-Dev"),
+        ("bump the version for notebook", "notebook"),
+        ("fix the nav bar in my acme web dev project", "Acme-Web-Dev"),
         ("in my airborne project, fix the failing test", "airborne"),
     ],
 )
@@ -100,9 +100,9 @@ def test_a_request_that_names_no_project_is_refused_and_says_how():
 
 
 def test_a_name_inside_the_task_is_not_a_project_without_in_or_project():
-    # "jarvis" is only part of what to do here, not where.
+    # "notebook" is only part of what to do here, not where.
     with pytest.raises(Refusal):
-        handoff.match_folder("rename jarvis to rehearse", FOLDERS)
+        handoff.match_folder("rename notebook to journal", FOLDERS)
 
 
 def test_an_empty_folder_list_is_refused():
@@ -127,7 +127,7 @@ def test_two_different_listed_projects_in_one_request_are_refused():
     # Neither name is part of the other: the agent would run in only one of
     # them, picked by name length, so nothing runs.
     with pytest.raises(Refusal) as err:
-        handoff.match_folder("copy the logo from my jarvis project into my airborne project", FOLDERS)
+        handoff.match_folder("copy the logo from my notebook project into my airborne project", FOLDERS)
     assert "more than one" in str(err.value)
     # Folder names come from the folder itself (Settings cannot rename them):
     # the reason never asks for a rename.
@@ -147,13 +147,13 @@ def test_settings_take_folders_a_command_and_a_time_limit():
     s = handoff.parse_settings(
         {
             "enabled": True,
-            "folders": [{"name": " airborne ", "path": "/Users/me/airborne"}, {"path": "/Users/me/jarvis"}],
+            "folders": [{"name": " airborne ", "path": "/Homes/me/airborne"}, {"path": "/Homes/me/notebook"}],
             "command": ["codex", "exec", "--sandbox", "workspace-write"],
             "timeout_s": 120,
         }
     )
     assert s == Settings(
-        folders=(Folder("airborne", "/Users/me/airborne"), Folder("jarvis", "/Users/me/jarvis")),
+        folders=(Folder("airborne", "/Homes/me/airborne"), Folder("notebook", "/Homes/me/notebook")),
         command=("codex", "exec", "--sandbox", "workspace-write"),
         timeout_s=120.0,
     )
@@ -238,7 +238,7 @@ def test_the_agent_gets_no_api_keys_and_no_brain_settings():
     env = handoff.child_env(
         {
             "PATH": "/usr/bin",
-            "HOME": "/Users/me",
+            "HOME": "/Homes/me",
             "ANTHROPIC_API_KEY": "sk-ant-x",
             "OPENAI_API_KEY": "sk-x",
             "CLAUDE_API_KEY": "c",
@@ -248,11 +248,11 @@ def test_the_agent_gets_no_api_keys_and_no_brain_settings():
             "LANG": "en_US.UTF-8",
         }
     )
-    assert env["HOME"] == "/Users/me" and env["LANG"] == "en_US.UTF-8"
+    assert env["HOME"] == "/Homes/me" and env["LANG"] == "en_US.UTF-8"
     assert not [k for k in env if k.endswith("_API_KEY") or k.startswith("FREEFALL_") or k == "ANTHROPIC_AUTH_TOKEN"]
     # Where agent command line tools usually live, so the app's short PATH still finds them.
     assert env["PATH"].split(":")[0] == "/usr/bin"
-    assert "/Users/me/.local/bin" in env["PATH"].split(":")
+    assert "/Homes/me/.local/bin" in env["PATH"].split(":")
 
 
 def test_the_program_is_found_on_the_path_or_must_be_an_executable_file(tmp_path):
@@ -340,7 +340,7 @@ def test_the_json_the_mac_app_sends_reads_as_on():
     # app/Sources/FreefallCore/CodingAgent.swift serveArguments: sorted keys, no timeout.
     sent = (
         '{"command":["claude","-p","--output-format","json","--permission-mode","acceptEdits"],'
-        '"enabled":true,"folders":[{"name":"airborne","path":"/Users/me/projects/airborne"}]}'
+        '"enabled":true,"folders":[{"name":"airborne","path":"/Homes/me/projects/airborne"}]}'
     )
     s = handoff.settings_from_arg(sent)
-    assert s == Settings(folders=(Folder("airborne", "/Users/me/projects/airborne"),), command=handoff.DEFAULT_COMMAND)
+    assert s == Settings(folders=(Folder("airborne", "/Homes/me/projects/airborne"),), command=handoff.DEFAULT_COMMAND)

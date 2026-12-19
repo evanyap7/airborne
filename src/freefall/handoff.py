@@ -140,7 +140,7 @@ _MAX_NAME_WORDS = 5
 
 
 def _words(text: str) -> list[str]:
-    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)  # UniversWebDev -> Univers Web Dev
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)  # AcmeWebDev -> Acme Web Dev
     return re.findall(r"[a-z0-9]+", spaced.lower())
 
 
@@ -354,7 +354,7 @@ def agent_name(command) -> str:
 
 
 def _holds(folder: str, inner: str) -> bool:
-    """`folder` is `inner` or a folder above it (/Users holds /Users/me)."""
+    """`folder` is `inner` or a folder above it (/Homes holds /Homes/me)."""
     try:
         return os.path.commonpath([folder, inner]) == folder
     except ValueError:  # Windows: another drive

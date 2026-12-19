@@ -54,7 +54,7 @@ import Testing
     /// The brain refused to start the coding agent: a plain line, and the
     /// card keeps the reason as it is (no model advice).
     @Test func aRefusedHandoffSaysTheCodingAgentDidNotStart() {
-        let why = "No project called telegram in Settings > Coding agent. Listed: airborne, jarvis."
+        let why = "No project called telegram in Settings > Coding agent. Listed: airborne, notebook."
         let n = CompanionNotice.error(code: "handoff", message: why)
         #expect(n.short == "The coding agent did not start" && n.full == why)
         let off = "Handing work to a coding agent is off. Turn it on in Settings > Coding agent. API key"

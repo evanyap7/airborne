@@ -38,7 +38,7 @@ struct SpokenLineTests {
     }
 
     @Test func filePathsAreSaidByTheirLastName() {
-        #expect(SpokenLine.of("Saved to /Users/evan/Documents/Reports/q3-summary.pdf.") == "Saved to q3-summary.pdf.")
+        #expect(SpokenLine.of("Saved to /Homes/me/Documents/Reports/q3-summary.pdf.") == "Saved to q3-summary.pdf.")
         #expect(SpokenLine.of("It is in ~/Downloads/ now.") == "It is in Downloads now.")
         #expect(SpokenLine.of("Run ./scripts/build.sh first.") == "Run build.sh first.")
         // Not paths: a fraction, and/or.

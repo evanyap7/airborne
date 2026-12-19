@@ -110,7 +110,7 @@ import Testing
     }
 
     @Test func textInABoxOrAPasswordFieldIsSomethingWritten() {
-        for (role, subrole, value) in [("AXTextArea", "", "thanks, see you"), ("AXTextField", "", "evan"), ("AXComboBox", "", "a@b.c"),
+        for (role, subrole, value) in [("AXTextArea", "", "thanks, see you"), ("AXTextField", "", "sam"), ("AXComboBox", "", "a@example.com"),
                                        ("AXTextField", "AXSecureTextField", ""), ("AXSecureTextField", "", "")] {
             let p = Page()
             p.add(2, "AXWebArea")
@@ -174,7 +174,7 @@ import Testing
         let e = Executor(mode: mode, targetApp: target)
         let front = Box<[Bool]>([])
         e.resolveOpen = { name in
-            name == "downloads" ? .folder(path: "/Users/test/Downloads") : .app(path: "/Applications/\(name).app")
+            name == "downloads" ? .folder(path: "/Homes/me/Downloads") : .app(path: "/Applications/\(name).app")
         }
         e.performOpen = { _, activate in front.value.append(activate); return nil }
         return (e, front)

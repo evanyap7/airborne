@@ -37,19 +37,19 @@ import Testing
     }
 
     @Test func aFolderIsNamedAfterItsLastPart() {
-        #expect(CodingAgent.folder(path: "/Users/me/projects/airborne/") == CodingAgent.Folder(name: "airborne", path: "/Users/me/projects/airborne"))
-        #expect(CodingAgent.folder(path: "/Users/me/Univers-Web-Dev").name == "Univers-Web-Dev")
+        #expect(CodingAgent.folder(path: "/Homes/me/projects/airborne/") == CodingAgent.Folder(name: "airborne", path: "/Homes/me/projects/airborne"))
+        #expect(CodingAgent.folder(path: "/Homes/me/Acme-Web-Dev").name == "Acme-Web-Dev")
     }
 
     @Test func offSendsNothingAndOnSendsTheSettingsAsJSON() throws {
-        let folders = [CodingAgent.Folder(name: "airborne", path: "/Users/me/airborne")]
+        let folders = [CodingAgent.Folder(name: "airborne", path: "/Homes/me/airborne")]
         #expect(CodingAgent.serveArguments(enabled: false, folders: folders, command: CodingAgent.defaultCommand) == [])
         let args = CodingAgent.serveArguments(enabled: true, folders: folders, command: "codex exec")
         #expect(args.count == 2 && args[0] == "--handoff")
         let json = try #require(try JSONSerialization.jsonObject(with: Data(args[1].utf8)) as? [String: Any])
         #expect(json["enabled"] as? Bool == true)
         #expect(json["command"] as? [String] == ["codex", "exec"])
-        #expect(json["folders"] as? [[String: String]] == [["name": "airborne", "path": "/Users/me/airborne"]])
+        #expect(json["folders"] as? [[String: String]] == [["name": "airborne", "path": "/Homes/me/airborne"]])
         // The same settings give the same argument, so the brain restarts only on a change.
         #expect(args == CodingAgent.serveArguments(enabled: true, folders: folders, command: "codex exec"))
     }
@@ -67,16 +67,16 @@ import Testing
     /// project, and a program inside its bundle is never run.
     @Test func neverTouchAppsAreNeverACodingAgentsFolderOrProgram() throws {
         let list = NeverTouch(["com.example.bank", "com.example.notinstalled"])
-        let places = CodingAgent.neverTouchPlaces(list, home: "/Users/me") { id in
+        let places = CodingAgent.neverTouchPlaces(list, home: "/Homes/me") { id in
             id == "com.example.bank" ? "/Applications/Bank.app" : nil
         }
-        #expect(places == ["/Applications/Bank.app", "/Users/me/Library/Containers/com.example.bank",
-                           "/Users/me/Library/Containers/com.example.notinstalled"])
+        #expect(places == ["/Applications/Bank.app", "/Homes/me/Library/Containers/com.example.bank",
+                           "/Homes/me/Library/Containers/com.example.notinstalled"])
         let folders = [
-            CodingAgent.Folder(name: "airborne", path: "/Users/me/airborne"),
+            CodingAgent.Folder(name: "airborne", path: "/Homes/me/airborne"),
             CodingAgent.Folder(name: "Bank.app", path: "/Applications/Bank.app"),
             CodingAgent.Folder(name: "Resources", path: "/Applications/Bank.app/Contents/Resources/"),
-            CodingAgent.Folder(name: "Data", path: "/Users/me/Library/Containers/com.example.bank/Data"),
+            CodingAgent.Folder(name: "Data", path: "/Homes/me/Library/Containers/com.example.bank/Data"),
             CodingAgent.Folder(name: "Banking", path: "/Applications/Bank.apps"),  // a name that only starts the same
         ]
         #expect(folders.map { CodingAgent.problem(folder: $0, neverTouch: places) != nil } == [false, true, true, true, false])

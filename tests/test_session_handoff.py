@@ -387,7 +387,7 @@ def test_hostile_request_text_is_one_argument_and_never_runs(tmp_path, task):
 def test_serve_takes_the_settings_from_the_app_as_json():
     from freefall.cli import build_parser, handoff_note
 
-    raw = {"enabled": True, "folders": [{"name": "airborne", "path": "/Users/me/airborne"}]}
+    raw = {"enabled": True, "folders": [{"name": "airborne", "path": "/Homes/me/airborne"}]}
     args = build_parser().parse_args(["serve", "--handoff", json.dumps(raw)])
     cfg = Config()
     assert handoff_note(cfg, args.handoff) == "a coding agent can be handed work in 1 listed folder"
