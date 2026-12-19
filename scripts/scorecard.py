@@ -135,7 +135,7 @@ async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S, th
             if (
                 then
                 and heard is None
-                and (time.monotonic() - began > then_s or measure(rows_since(log, start))["steps"])
+                and (time.monotonic() - began >= then_s or measure(rows_since(log, start))["steps"])
             ):
                 try:
                     heard = (await call("steer", text=then))["heard"]
