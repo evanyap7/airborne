@@ -26,7 +26,7 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     /// VoiceStudio's saved voices, read when its engine is picked.
-    @State private var studioVoices: [(id: String, name: String)] = []
+    @ViewState private var studioVoices: [(id: String, name: String)] = []
     @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
