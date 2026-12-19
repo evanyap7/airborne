@@ -111,7 +111,7 @@ def test_a_new_request_joins_the_list_and_runs_after_the_task(monkeypatch):
 
     seen = run(
         monkeypatch,
-        [['open "Notes"'], ['done "opened Notes"'], ['click 30 30'], ['done "noted"']],
+        [['open "Notes"'], ['done "opened Notes"'], ["click 30 30"], ['done "noted"']],
         script,
     )
     assert "Then the user said" not in seen[1][1]  # not a correction of the first task
@@ -137,7 +137,7 @@ def test_with_memory_off_a_queued_request_is_not_told_the_task_before_it(monkeyp
 
     seen = run(
         monkeypatch,
-        [['open "Notes"'], ['done "found the email about the Q3 budget"'], ['click 30 30'], ['done "noted"']],
+        [['open "Notes"'], ['done "found the email about the Q3 budget"'], ["click 30 30"], ['done "noted"']],
         script,
     )
     assert "Task: make a note that says buy eggs" in seen[2][1]

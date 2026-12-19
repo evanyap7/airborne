@@ -132,7 +132,11 @@ async def run_one(task: dict, log: Path, call=call, limit_s: float = LIMIT_S, th
     try:
         started = await call("run_task", text=task["ask"])
         while (state := (await call("task_status", id=started["task_id"]))["state"]) not in FINAL:
-            if then and heard is None and (time.monotonic() - began > then_s or measure(rows_since(log, start))["steps"]):
+            if (
+                then
+                and heard is None
+                and (time.monotonic() - began > then_s or measure(rows_since(log, start))["steps"])
+            ):
                 try:
                     heard = (await call("steer", text=then))["heard"]
                 except ValueError as exc:  # it ended between the two calls

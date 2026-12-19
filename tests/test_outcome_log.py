@@ -154,11 +154,13 @@ def test_an_empty_reply_says_so_and_how_the_model_stopped(monkeypatch, tmp_path)
     assert end["why"] == "the planner returned no text (the model stopped with end_turn)"
 
 
-
 @pytest.mark.parametrize(
     "message, why",
     [
-        ("Model call failed (anthropic:claude-haiku-5-5): the planner returned no text", "the planner returned no text"),
+        (
+            "Model call failed (anthropic:claude-haiku-5-5): the planner returned no text",
+            "the planner returned no text",
+        ),
         (
             "Model call failed (x): the planner returned no text (the model stopped with max_tokens)",
             "the planner returned no text (the model stopped with max_tokens)",

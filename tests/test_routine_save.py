@@ -83,7 +83,9 @@ def test_do_my_and_run_both_name_a_saved_routine():
 def test_saying_save_that_as_right_after_a_task_asks_the_app_to_save_it(tmp_path, monkeypatch):
     async def run():
         async with app(tmp_path, monkeypatch) as client:
-            done, planner = await record(client, monkeypatch, 'type #1 "Jev"\npress #2\ndone "searched"\n', "search for Jev")
+            done, planner = await record(
+                client, monkeypatch, 'type #1 "Jev"\npress #2\ndone "searched"\n', "search for Jev"
+            )
             tasks = len(client.session.tasks.list())
             events = await say(client, "save that as Monday report")
             updates = [e["data"] for e in events if e["type"] == "task.updated"]
@@ -192,8 +194,12 @@ def test_a_three_step_routine_replays_the_same_way_five_times_in_a_row(tmp_path,
             monkeypatch.setattr("freefall.server.session.get_provider", unexpected)
             for attempt in range(5):
                 client.commands.clear()
-                client.frame(dict(FIELD, n=1 + 20 * attempt), dict(BUTTON, n=2 + 20 * attempt),
-                             dict(RESULTS, n=3 + 20 * attempt), dict(SEND, n=4 + 20 * attempt))
+                client.frame(
+                    dict(FIELD, n=1 + 20 * attempt),
+                    dict(BUTTON, n=2 + 20 * attempt),
+                    dict(RESULTS, n=3 + 20 * attempt),
+                    dict(SEND, n=4 + 20 * attempt),
+                )
                 client.after = keep_frames
                 replay = await client.ask(phrase)
                 assert replay["state"] == "done" and "routine" not in replay, (attempt, replay)
@@ -209,8 +215,9 @@ def test_a_risky_step_in_a_saved_routine_still_asks(tmp_path, monkeypatch, appro
     async def run():
         async with app(tmp_path, monkeypatch, mode="background") as client:
             client.approve = True
-            done, _ = await record(client, monkeypatch, 'type #1 "Jev"\npress #2\npress #3\ndone "sent"\n',
-                                   "search for Jev")
+            done, _ = await record(
+                client, monkeypatch, 'type #1 "Jev"\npress #2\npress #3\ndone "sent"\n', "search for Jev"
+            )
             assert len(client.data("confirm.request")) == 1  # the yes while recording
             await say(client, "save that as Monday report")
             await supply(client)

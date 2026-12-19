@@ -568,7 +568,9 @@ class SessionBrain(Brain):
             # A turn planned once more after an empty reply or a model blip:
             # the reason in the log's own words, never the provider's text.
             if (outcomes := getattr(self.executor.s, "outcomes", None)) is not None:
-                outcomes.write(retry=fields["turn"], why=error_reason("Model call failed: " + str(fields.get("error", ""))))
+                outcomes.write(
+                    retry=fields["turn"], why=error_reason("Model call failed: " + str(fields.get("error", "")))
+                )
             return
         if type_ != "turn_done":
             return

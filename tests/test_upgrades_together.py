@@ -54,10 +54,20 @@ NEVER_TOUCH = "never_touch: Bank is on the never-touch list in Airborne's Settin
         ("run weekly report", False, False, "routine", "run weekly report"),
         ("do my weekly report", True, False, "routine", "do my weekly report"),
         ("and then do my weekly report", False, False, "routine", "do my weekly report"),
-        ("ask Claude Code to fix the failing test in my airborne project", False, False, "handoff",
-         "ask Claude Code to fix the failing test in my airborne project"),
-        ("after that, ask Claude Code to fix the test in my airborne project", False, False, "handoff",
-         "ask Claude Code to fix the test in my airborne project"),
+        (
+            "ask Claude Code to fix the failing test in my airborne project",
+            False,
+            False,
+            "handoff",
+            "ask Claude Code to fix the failing test in my airborne project",
+        ),
+        (
+            "after that, ask Claude Code to fix the test in my airborne project",
+            False,
+            False,
+            "handoff",
+            "ask Claude Code to fix the test in my airborne project",
+        ),
         ("scroll down", False, False, "instant", "scroll down"),
         ("switch to Notes", True, False, "instant", "switch to Notes"),
         ("and then scroll down", False, False, "instant", "scroll down"),
@@ -230,8 +240,11 @@ def tokens(turns):
 
 def test_a_task_corrected_part_way_costs_every_turn_it_ran(monkeypatch, tmp_path, card):  # noqa: F811
     as_brain_host(monkeypatch, "macos")
-    turns = [(["click 10 10", "click 20 20", 'done "italic"'], (1000, 100)), (["click 50 50"], (500, 50)),
-             (['done "bold"'], (200, 20))]
+    turns = [
+        (["click 10 10", "click 20 20", 'done "italic"'], (1000, 100)),
+        (["click 50 50"], (500, 50)),
+        (['done "bold"'], (200, 20)),
+    ]
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: tokens(turns)())
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     log = tmp_path / "outcomes.jsonl"

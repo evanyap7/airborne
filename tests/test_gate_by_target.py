@@ -37,9 +37,7 @@ def local(line, task):
     return asyncio.run(gate.assess(parse_line(line, width=1280, height=831), None, f"Task: {task}\nRecent: "))
 
 
-def run(
-    monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True, blank=None, bundle=None, table=None
-):
+def run(monkeypatch, task, lines, *, under=None, focus=None, at=None, query=True, blank=None, bundle=None, table=None):
     """Run `lines` in a whole-screen session with the offline decider. `under`
     is what the client finds under any point, `focus` what it reports as
     focused after each line, `table` the list of the app in front it sends

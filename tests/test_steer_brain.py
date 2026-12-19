@@ -82,7 +82,7 @@ def test_the_correction_joins_the_one_kept_conversation():
     # The Claude planner keeps one cached conversation per task: the turn cut
     # by the correction stays in it as it was, and the correction is the next
     # user turn, so the model sees what it said and what happened.
-    p = Talker(script=['click 100 200\nclick 300 400\n', 'done "the other one"\n'])
+    p = Talker(script=["click 100 200\nclick 300 400\n", 'done "the other one"\n'])
     brain, provider, backend = live([], p)
     steer_after_first_line(brain, "no, the other one")
     result = asyncio.run(brain.run("open the first result"))
@@ -103,7 +103,7 @@ def test_a_done_written_before_the_correction_does_not_end_the_task():
 
 
 def test_the_gate_and_the_done_check_read_the_correction():
-    brain, provider, backend = live(['click 100 200\nclick 1 1\n', 'done "sent"\n'])
+    brain, provider, backend = live(["click 100 200\nclick 1 1\n", 'done "sent"\n'])
     seen = []
     assess = brain.gate.assess
 
