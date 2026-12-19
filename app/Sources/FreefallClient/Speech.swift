@@ -111,7 +111,10 @@ final class UtteranceStarts: NSObject, AVSpeechSynthesizerDelegate {
 public final class SystemSpeech: SpeechEngine {
     public let name = "system"
     let synth: SpeechSynthesizing
-    let voice: AVSpeechSynthesisVoice?
+    /// The voice picked in Settings, if any.
+    let chosenVoice: AVSpeechSynthesisVoice?
+    let naturalDefault = NaturalDefault()
+    var voice: AVSpeechSynthesisVoice? { chosenVoice ?? naturalDefault.voice }
     let rate: Float
     let starts = UtteranceStarts()
     public var onAudioStart: ((String, String) -> Void)?
@@ -120,8 +123,8 @@ public final class SystemSpeech: SpeechEngine {
     /// user's language (`best`), else the system's own voice for it.
     public init(voice: String? = nil, rate: Double = 0.5, synth: SpeechSynthesizing = AVSpeechSynthesizer()) {
         self.synth = synth
-        let chosen = voice ?? Self.best(for: AVSpeechSynthesisVoice.currentLanguageCode(), among: Self.installed)?.id
-        self.voice = chosen.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+        self.chosenVoice = voice.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+        if voice == nil { naturalDefault.lookUp() }
         // AVSpeechUtterance's own scale: 0...1, default 0.5.
         let lo = Double(AVSpeechUtteranceMinimumSpeechRate), hi = Double(AVSpeechUtteranceMaximumSpeechRate)
         self.rate = Float(lo + (hi - lo) * min(1, max(0, rate)))
@@ -149,6 +152,26 @@ public final class SystemSpeech: SpeechEngine {
 
     /// Mid-word, and AVSpeechSynthesizer drops every queued utterance.
     public func stop() { _ = synth.stopSpeaking(at: .immediate) }
+
+    /// The voice "Default" speaks with, looked up on a GCD thread. Apple's
+    /// lookup (currentLanguageCode, speechVoices) blocks its thread on work it
+    /// schedules on Swift's concurrency pool, so making it from a pool thread
+    /// deadlocks once every pool thread waits that way: the tests did on a
+    /// 3-core CI Mac. Until it answers, the system's own voice for the
+    /// language speaks, as it did before "Default" picked a natural voice.
+    final class NaturalDefault: @unchecked Sendable {
+        private let lock = NSLock()
+        private var found: AVSpeechSynthesisVoice?
+        var voice: AVSpeechSynthesisVoice? { lock.withLock { found } }
+
+        func lookUp() {
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let id = SystemSpeech.best(for: AVSpeechSynthesisVoice.currentLanguageCode(), among: SystemSpeech.installed)?.id
+                let v = id.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+                lock.withLock { found = v }
+            }
+        }
+    }
 
     /// Installed voices for the Settings picker, most natural first.
     public static var voices: [(id: String, name: String)] { pickerRows(installed) }
