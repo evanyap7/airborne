@@ -323,4 +323,6 @@ def test_a_second_press_while_transcribing_keeps_the_first_requests_end_of_speec
 
     asyncio.run(main())
     (spoken,) = [r for r in rows(path) if "first_action_ms" in r]
-    assert spoken["via"] == "voice" and spoken["first_action_ms"] >= 300, spoken
+    # Counted from the first release, about 300 ms back, never the second
+    # (close to 0). Windows' 15.6 ms timer can wake the 0.3 s sleep a little early.
+    assert spoken["via"] == "voice" and spoken["first_action_ms"] >= 250, spoken
