@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import stat
 
 import pytest
@@ -52,7 +53,8 @@ def test_each_step_and_the_end_of_the_task_are_recorded_without_any_text(monkeyp
     assert any(r.get("why", "").startswith("Task stopped: ") for r in got)
     text = path.read_text()
     assert not any(secret in text for secret in ("hunter2", "secret", "Secret"))
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if os.name != "nt":  # POSIX mode bits; Windows only has a read-only flag
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_each_turn_records_its_tokens_only(monkeypatch, tmp_path):
