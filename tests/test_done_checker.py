@@ -114,7 +114,6 @@ def test_a_task_with_one_frame_is_judged_on_that_frame():
     assert result.status == "done" and len(checker.calls[0]["images"]) == 1
 
 
-# ------------------------------------------------------------ in a session
 def test_a_session_task_is_checked_before_it_is_called_done(monkeypatch):
     planner = FakeProvider(script=["press #2\n", 'done "searched"\n', 'done "searched"\n'])
     checker = Checker(0.1, 0.9)
@@ -144,7 +143,6 @@ def test_a_session_task_is_checked_before_it_is_called_done(monkeypatch):
     assert "not done" in told(planner.calls[2])
 
 
-# ------------------------------------------------------------ which checker
 def claude(**kw):
     return Config(**{"provider": "anthropic:claude-opus-5-5", "decider": "local", **kw})
 

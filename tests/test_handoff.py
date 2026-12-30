@@ -18,9 +18,6 @@ FOLDERS = (
 )
 
 
-# ------------------------------------------------------------------ detection
-
-
 @pytest.mark.parametrize(
     ("text", "task"),
     [
@@ -65,9 +62,6 @@ def test_only_explicit_phrasings_hand_work_over(text, task):
 )
 def test_anything_else_stays_a_normal_request(text):
     assert handoff.detect(text) is None
-
-
-# ------------------------------------------------------------- folder match
 
 
 @pytest.mark.parametrize(
@@ -135,9 +129,6 @@ def test_two_different_listed_projects_in_one_request_are_refused():
     assert "Rename" not in str(err.value)
 
 
-# ----------------------------------------------------------------- settings
-
-
 def test_settings_are_off_unless_enabled():
     assert handoff.parse_settings(None) is None
     assert handoff.parse_settings({}) is None
@@ -200,9 +191,6 @@ def test_settings_from_the_command_line_are_json():
     assert handoff.settings_from_arg("off") is None
     with pytest.raises(ValueError):
         handoff.settings_from_arg("{not json")
-
-
-# ------------------------------------------------------------------ command
 
 
 @pytest.mark.parametrize(
@@ -286,9 +274,6 @@ def test_agent_names_for_the_spoken_summary():
     assert handoff.agent_name(("claude", "-p")) == "Claude Code"
     assert handoff.agent_name(("/opt/homebrew/bin/codex", "exec")) == "Codex"
     assert handoff.agent_name(("/tmp/fake-agent",)) == "fake-agent"
-
-
-# ------------------------------------------------------------------ summary
 
 
 def test_claude_json_output_gives_its_first_sentence():
