@@ -112,8 +112,6 @@ class Refusal(ValueError):
     """A handoff that does not start; the message says why, in plain words."""
 
 
-# ------------------------------------------------------------------ detection
-
 _AGENT = r"(?:claude[\s-]*code|the\s+coding\s+agent|codex)"
 _TRIGGER = re.compile(
     r"^\s*(?:(?:hey|ok|okay)\s+airborne\W+)?(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
@@ -130,8 +128,6 @@ def detect(text: str) -> Request | None:
     task = re.sub(r"^to\s+", "", m.group("task"), flags=re.IGNORECASE)  # "have Claude Code to ..."
     return Request(task=task)
 
-
-# --------------------------------------------------------------- folder match
 
 _PREPS = frozenset({"in", "on", "for", "inside", "within", "at"})
 _OWNERS = frozenset({"my", "the", "our", "this"})
@@ -212,9 +208,6 @@ def match_folder(task: str, folders) -> Folder:
     return best[0]
 
 
-# ------------------------------------------------------------------ settings
-
-
 def parse_settings(raw) -> Settings | None:
     """Settings from the app (`serve --handoff`), or None when off. Raises
     ValueError for anything malformed."""
@@ -270,9 +263,6 @@ def settings_from_arg(value: str | None) -> Settings | None:
     except json.JSONDecodeError as exc:
         raise ValueError(f"--handoff is not valid JSON: {exc.msg}") from None
     return parse_settings(raw)
-
-
-# ------------------------------------------------------------------- command
 
 
 def check_command(command) -> str | None:
@@ -371,8 +361,6 @@ def check_folder(folder: Folder) -> str | None:
     return None
 
 
-# ------------------------------------------------------------------- summary
-
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -450,9 +438,6 @@ def summarize(stdout: str, stderr: str, returncode: int) -> Summary:
         if tail:
             output = f"{output}\n\n{tail}".strip()
     return Summary(ok=ok, sentence=sentence, output=_capped(output))
-
-
-# --------------------------------------------------------------------- run
 
 
 @dataclass(frozen=True)
