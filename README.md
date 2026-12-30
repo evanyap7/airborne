@@ -8,7 +8,7 @@ Airborne is my fork of [Freefall](https://github.com/walidboulanouar/freefall) b
 
 Walid Boulanouar and the Freefall contributors built the foundation, and by line count it is still most of what is here: the Mac app, the screen capture, the brain server, the safety gate, the model adapters, and the Windows and Linux clients. When I forked it at Freefall 0.3.0, the project was already about 140,000 lines of Python, Swift and Rust. Their commits are in this repo's history under their own names, and the MIT licence is theirs.
 
-What I have added since is 147 commits and about 16,800 lines across 220 files. A little over half of that is tests: 299 new Python tests and 229 new Swift tests.
+What I have added since is about 150 commits and about 16,700 lines across 220 files. A little over half of that is tests: 299 new Python tests and 229 new Swift tests.
 
 So this is not a project I wrote from nothing. It is a strong open-source base that I have been pushing in one direction: an agent you can steer, afford and trust enough to leave running.
 
