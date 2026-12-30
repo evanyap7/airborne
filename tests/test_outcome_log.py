@@ -115,8 +115,6 @@ def test_a_turn_records_what_the_cache_served_and_stored(tmp_path):
     assert (row["tokens_in"], row["tokens_cached"], row["tokens_stored"]) == (40, 900, 60)
 
 
-# ------------------------------------------------- why a task ended in error
-#
 # The scorecard's switch-app request ended with why "error" and nothing else:
 # the planner's second turn came back empty, and the log kept only the code.
 # The reason is now kept in the log's own words, never the provider's text,

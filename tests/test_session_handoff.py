@@ -97,9 +97,6 @@ def gone(pid, wait_s=5.0):
     return False
 
 
-# ----------------------------------------------------------------- it runs
-
-
 def test_the_agent_runs_in_the_listed_folder_and_its_summary_is_spoken(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-not-real")
     exe, record = write_agent(tmp_path)
@@ -151,9 +148,6 @@ def test_a_failing_agent_is_spoken_and_the_task_is_stopped(tmp_path):
             await s.close()
 
     asyncio.run(run())
-
-
-# -------------------------------------------------------------- refusals
 
 
 def refused(raw, text=REQUEST, record=None, user=True, **session):
@@ -238,9 +232,6 @@ def test_dry_run_and_guide_never_start_the_agent(tmp_path):
     assert "Guide" in refused(raw, record=record, mode="guide")
 
 
-# -------------------------------------------------------------- approval
-
-
 def approval(tmp_path, reply, monkeypatch=None):
     exe, record = write_agent(tmp_path)
     raw, project = settings(tmp_path, exe)
@@ -288,9 +279,6 @@ def test_with_approvals_on_no_answer_never_starts_the_agent(tmp_path, monkeypatc
     events, record = approval(tmp_path, None)
     assert not record.exists()
     assert "No answer" in of(events, "error")[0]["message"]
-
-
-# ------------------------------------------------- stop, timeout, busy
 
 
 def test_a_stop_word_ends_the_agent_and_its_children(tmp_path):
@@ -346,9 +334,6 @@ def test_the_agent_is_stopped_at_its_time_limit(tmp_path, monkeypatch):
     assert gone(int(child_file.read_text()))
 
 
-# ---------------------------------------------------------- argument safety
-
-
 @pytest.mark.parametrize(
     "task",
     [
@@ -379,9 +364,6 @@ def test_hostile_request_text_is_one_argument_and_never_runs(tmp_path, task):
     for place in (tmp_path, project, Path.cwd()):
         assert not list(place.glob("pwned*"))
     assert of(events, "say")
-
-
-# ------------------------------------------------------------- serve flag
 
 
 def test_serve_takes_the_settings_from_the_app_as_json():

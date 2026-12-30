@@ -191,8 +191,6 @@ def test_an_empty_reply_is_not_kept(words):
         assert all(m.content.strip() for m in call["messages"] if m.role == "assistant")
 
 
-# ------------------------------------------------------- an empty reply
-#
 # With its own earlier turns in front of it, Claude can end a reply without
 # a word, as if there were nothing left to say. Nothing of that turn ran.
 
@@ -218,9 +216,6 @@ def test_an_empty_first_reply_still_ends_the_task_at_once():
     p = Talker(script=["", 'done "never"\n'])
     _, result = run(p)
     assert result.status == "error" and len(p.calls) == 1
-
-
-# ------------------------------------------- the brain and Claude together
 
 
 def said_by_claude(text, signature):

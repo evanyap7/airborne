@@ -57,9 +57,6 @@ def claude(monkeypatch, model="claude-haiku-5-5", **settings):
     return get_provider(f"anthropic:{model}", Config(**settings))
 
 
-# ---------------------------------------------------------------- effort
-
-
 def test_haiku_plans_at_low_effort_with_room_to_think(mock, monkeypatch):
     seen = mock(lambda r: sse(REPLY))
     ask(claude(monkeypatch))
@@ -90,9 +87,6 @@ def test_a_config_file_in_the_working_directory_cannot_raise_the_effort(tmp_path
     monkeypatch.chdir(tmp_path)
     (tmp_path / "freefall.toml").write_text('claude_effort = "max"\n', encoding="utf-8")
     assert load_config().claude_effort == "low"
-
-
-# ---------------------------------------------------------------- one conversation
 
 
 def earlier_turns():
@@ -149,9 +143,6 @@ def test_a_declined_request_says_so(mock, monkeypatch):
     mock(lambda r: sse(events + [{"type": "message_stop"}]))
     with pytest.raises(ProviderError, match="declined"):
         ask(claude(monkeypatch))
-
-
-# ---------------------------------------------------------------- the cache
 
 
 def test_a_conversation_marks_the_fixed_instructions_and_the_newest_turn_for_the_cache():

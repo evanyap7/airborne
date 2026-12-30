@@ -287,8 +287,6 @@ def test_a_password_asks_on_its_way_into_a_document_too(monkeypatch):
     assert ran == ["press cmd+n"] and len(asked) == 1
 
 
-# ------------------------------------------- with the list of the app in front
-#
 # With the list on (Settings > Privacy), the brain already knows the name
 # under a click. A sign-in link or a Reply button then asked every time: the
 # name alone is a risky word, and only the client can say the page has no

@@ -33,9 +33,6 @@ from test_task_cost import HAIKU, card  # noqa: F401 (card is a fixture)
 NEVER_TOUCH = "never_touch: Bank is on the never-touch list in Airborne's Settings, so Airborne does not act in it"
 
 
-# --------------------------------------------------------------- the order
-
-
 @pytest.mark.parametrize(
     "text, approval, offer, kind, rest",
     [
@@ -98,9 +95,6 @@ def test_words_said_while_a_task_runs_are_sorted_in_one_order(tmp_path, monkeypa
             assert s.sort_words(text, approval_open=approval) == (kind, rest)
 
     asyncio.run(run())
-
-
-# ---------------------------------------------- said while a task runs, end to end
 
 
 async def hold_first_line(client, planner, monkeypatch, request="tidy up my notes"):
@@ -197,9 +191,6 @@ def test_a_correction_still_replans_the_running_task(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-# ------------------------------------------------------------- never touch
-
-
 def test_a_routine_step_refused_as_never_touch_stops_the_replay_and_asks_no_planner(tmp_path, monkeypatch):
     # In Background a refused line the planner may recover from hands a
     # replay over to it. Not this one: the user keeps that app away.
@@ -218,9 +209,6 @@ def test_an_instant_open_refused_as_never_touch_is_not_handed_to_the_planner(mon
     seen, events, last, _ = opened(monkeypatch, "Switch to Bank", NEVER_TOUCH)
     assert seen == [] and last["state"] == "stopped"
     assert any(kind == "error" and "never-touch" in d["message"] for kind, d in events)
-
-
-# -------------------------------------------------------------------- cost
 
 
 def tokens(turns):
